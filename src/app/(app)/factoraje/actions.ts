@@ -17,9 +17,9 @@ import { GENERAR_ASIENTO_FACTORAJE } from '@/lib/factoraje/asiento-config';
 
 const revalidar = () => { revalidatePath('/factoraje'); revalidatePath('/facturacion/pendientes'); revalidatePath('/deudas', 'layout'); };
 
-export async function getFacturasCediblesAction(): Promise<FacturaCedible[]> {
+export async function getFacturasCediblesAction(incluirCerradas = false): Promise<FacturaCedible[]> {
   await exigir('ver');
-  return getFacturasCedibles();
+  return getFacturasCedibles(incluirCerradas === true);
 }
 
 export async function cederFacturasAction(input: { factorajeId: string; items: Array<{ facturaId: string; montoCedido?: number; nota?: string }> }): Promise<Resultado> {

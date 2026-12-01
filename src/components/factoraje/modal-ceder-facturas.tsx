@@ -5,6 +5,10 @@
  * que NO están cedidas (el servidor recalcula y la base tiene el candado
  * anti-doble-cesión), permite elegir varias y ajustar el monto a ceder
  * (por defecto el saldo; nunca más que el saldo).
+ *
+ * Con «Incluir anuladas y cobradas» también se pueden VINCULAR al factoraje
+ * facturas que se anularon o se cobraron después de pedirlo: al banco se le
+ * paga igual. Para esas el tope es el total de la factura.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -22,12 +26,21 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
   const [busq, setBusq] = useState('');
   const [nota, setNota] = useState('');
   const [busy, setBusy] = useState(false);
+  const [incluirCerradas, setIncluirCerradas] = useState(false);
 
   useEffect(() => {
     let vivo = true;
-    getFacturasCediblesAction().then(f => { if (vivo) setFacturas(f); }).catch(e => toast.error(e instanceof Error ? e.message : String(e)));
+    setFacturas(null);
+    getFacturasCediblesAction(incluirCerradas)
+      .then(f => {
+        if (!vivo) return;
+        setFacturas(f);
+        // lo marcado que ya no está en la lista (se apagó el filtro) sale de la selección
+        setSel(prev => { const ids = new Set(f.map(x => x.id)); return new Map([...prev].filter(([id]) => ids.has(id))); });
+      })
+      .catch(e => toast.error(e instanceof Error ? e.message : String(e)));
     return () => { vivo = false; };
-  }, []);
+  }, [incluirCerradas]);
 
   const visibles = useMemo(() => {
     const q = busq.trim().toLowerCase();
@@ -35,7 +48,7 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
   }, [facturas, busq]);
   const total = [...sel.values()].reduce((s, m) => s + m, 0);
 
-  const toggle = (f: FacturaCedible) => setSel(prev => { const n = new Map(prev); if (n.has(f.id)) n.delete(f.id); else n.set(f.id, f.saldo); return n; });
+  const toggle = (f: FacturaCedible) => setSel(prev => { const n = new Map(prev); if (n.has(f.id)) n.delete(f.id); else n.set(f.id, f.tope); return n; });
 
   const ceder = async () => {
     setBusy(true);
@@ -49,7 +62,7 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
   };
 
   return (
-    <ModalBase titulo={`Ceder facturas a ${factoraje.financiador}`} ancho={820} onClose={onClose}
+    <ModalBase titulo={`Ceder facturas a ${factoraje.financiador}`} ancho={860} onClose={onClose}
       pie={<>
         <span style={{ marginRight: 'auto', fontSize: 12.5 }}>{sel.size} factura(s) · <strong className="num">{Q(total)}</strong></span>
         <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancelar</button>
@@ -59,12 +72,18 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
         <input className="input" placeholder="Buscar por número o cliente…" value={busq} onChange={e => setBusq(e.target.value)} style={{ flex: 1 }} />
         <input className="input" placeholder="Nota (opcional, ej. no. de contrato)" value={nota} onChange={e => setNota(e.target.value)} style={{ flex: 1 }} />
       </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, marginBottom: 6, cursor: 'pointer' }}>
+        <input type="checkbox" checked={incluirCerradas} onChange={e => setIncluirCerradas(e.target.checked)} />
+        Incluir facturas anuladas y cobradas
+      </label>
       <div style={{ fontSize: 11.5, color: 'var(--ink-4)', marginBottom: 8 }}>
-        Solo facturas con saldo por cobrar (total − cobros − notas de crédito) y sin cesión activa. Una factura ya cedida no aparece; si alguien la cede al mismo tiempo, la base lo rechaza.
+        {incluirCerradas
+          ? 'Una factura anulada o cobrada después de pedir el factoraje se puede vincular igual: al banco se le paga de todos modos. Para esas el tope es el total de la factura y la cesión queda anotada como «anulada» o «cobrada».'
+          : 'Solo facturas con saldo por cobrar (total − cobros − notas de crédito) y sin cesión activa. Una factura ya cedida no aparece; si alguien la cede al mismo tiempo, la base lo rechaza.'}
       </div>
       {facturas === null ? <div style={{ padding: 20, color: 'var(--ink-4)' }}>Cargando facturas…</div> : (
         <table className="table">
-          <thead><tr><th style={{ width: 30 }}></th><th>Factura</th><th>Cliente</th><th style={{ width: 95 }}>Emisión</th><th className="num" style={{ width: 110 }}>Saldo</th><th className="num" style={{ width: 140 }}>Monto a ceder</th></tr></thead>
+          <thead><tr><th style={{ width: 30 }}></th><th>Factura</th><th>Cliente</th><th style={{ width: 95 }}>Emisión</th><th className="num" style={{ width: 110 }}>{incluirCerradas ? 'Saldo / total' : 'Saldo'}</th><th className="num" style={{ width: 140 }}>Monto a ceder</th></tr></thead>
           <tbody>
             {visibles.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', padding: 22, color: 'var(--ink-4)' }}>No hay facturas disponibles para ceder.</td></tr>}
             {visibles.slice(0, 300).map(f => {
@@ -72,15 +91,22 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
               return (
                 <tr key={f.id} style={{ background: marcada ? 'var(--olive-bg)' : undefined }}>
                   <td><input type="checkbox" checked={marcada} onChange={() => toggle(f)} /></td>
-                  <td className="num cell-strong">{f.noFactura}</td>
+                  <td className="num cell-strong">
+                    {f.noFactura}
+                    {f.situacion !== 'activa' && (
+                      <span className={'badge ' + (f.situacion === 'anulada' ? 'badge-wine' : 'badge-outline')} style={{ fontSize: 10, marginLeft: 6 }}>
+                        {f.situacion === 'anulada' ? 'Anulada' : 'Cobrada'}
+                      </span>
+                    )}
+                  </td>
                   <td style={{ fontSize: 12.5 }}>{f.cliente}</td>
                   <td className="num">{fmtFecha(f.fechaEmision)}</td>
-                  <td className="num">{Q(f.saldo)}</td>
+                  <td className="num">{f.situacion === 'activa' ? Q(f.saldo) : <span title="Total de la factura">{Q(f.total)}</span>}</td>
                   <td>
                     {marcada && (
                       <input className="input num" style={{ width: 120, padding: '3px 6px', fontSize: 12 }} inputMode="decimal"
-                        value={sel.get(f.id)} max={f.saldo}
-                        onChange={e => { const v = Math.min(Number(e.target.value.replace(/[^\d.]/g, '')) || 0, f.saldo); setSel(prev => new Map(prev).set(f.id, v)); }} />
+                        value={sel.get(f.id)} max={f.tope}
+                        onChange={e => { const v = Math.min(Number(e.target.value.replace(/[^\d.]/g, '')) || 0, f.tope); setSel(prev => new Map(prev).set(f.id, v)); }} />
                     )}
                   </td>
                 </tr>
