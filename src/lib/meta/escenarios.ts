@@ -15,7 +15,7 @@
  *  · Sin dato → null («sin datos»), nunca 0.
  */
 import { etiquetaDia, etiquetaMes } from './calendario';
-import { ETIQUETA_LINEA, LINEAS, VENTANA_MOVIL, r2, type DatosMeta, type DiaRitmo, type Linea, type PorLinea } from './datos';
+import { ETIQUETA_LINEA, LINEAS, MESES_FRACCION_CONFIABLE, VENTANA_MOVIL, r2, type DatosMeta, type DiaRitmo, type Linea, type PorLinea } from './datos';
 
 // ── Supuestos ──────────────────────────────────────────────────────────────────────────────────
 export type PalancaId = 'facturar_listo' | 'tarifas' | 'recuperar' | 'precio' | 'volumen' | 'cliente_nuevo';
@@ -59,6 +59,14 @@ export const supuestosPorDefecto = (): Supuestos => ({
 export interface Valor { valor: number | null; origen: 'medido' | 'editado' | 'sin_datos' }
 const valor = (editado: number | null | undefined, medido: number | null): Valor =>
   editado !== null && editado !== undefined && Number.isFinite(editado) ? { valor: editado, origen: 'editado' } : medido === null ? { valor: null, origen: 'sin_datos' } : { valor: medido, origen: 'medido' };
+
+/** «medida con 1 mes · confianza baja» hasta juntar 3 meses medidos; después «medida con N meses». null si no hay medida. */
+export function etiquetaFraccion(d: DatosMeta): { texto: string; baja: boolean } | null {
+  const n = d.fraccion.mesesMedidos;
+  if (d.fraccion.valor === null || n <= 0) return null;
+  const baja = n < MESES_FRACCION_CONFIABLE;
+  return { texto: `medida con ${n} ${n === 1 ? 'mes' : 'meses'}${baja ? ' · confianza baja' : ''}`, baja };
+}
 
 export const fraccionDe = (d: DatosMeta, s: Supuestos): Valor => valor(s.fraccion, d.fraccion.valor);
 export const recurrentesDe = (d: DatosMeta, s: Supuestos): Valor => valor(s.recurrentes, d.recurrentes.total);
@@ -172,7 +180,8 @@ export function calcularRitmo(d: DatosMeta, base: Base, modo: ModoRitmo): Ritmo 
   const serie = d.serie;
   const puntos = puntosRitmo(serie);
   const ult = serie.slice(-VENTANA_MOVIL), previos = serie.slice(-VENTANA_MOVIL * 5, -VENTANA_MOVIL), tresMeses = serie.slice(-63);
-  const hay = ult.length === VENTANA_MOVIL;
+  // Sin ninguna línea con datos sostenidos de terminadas no hay paso que medir: «sin datos», no «0 por día».
+  const hay = ult.length === VENTANA_MOVIL && LINEAS.some(l => d.lineas[l].terminadasDesde !== null);
   const pasoLinea = { poligrafo: { n: 0, q: 0 }, socio: { n: 0, q: 0 }, otros: { n: 0, q: 0 } } as PorLinea<{ n: number; q: number }>;
   for (const l of LINEAS) pasoLinea[l] = { n: prom(ult.map(x => x.termN[l])) ?? 0, q: prom(ult.map(x => x.termQ[l])) ?? 0 };
   const pasoN = hay ? LINEAS.reduce((s, l) => s + pasoLinea[l].n, 0) : null;
@@ -219,7 +228,7 @@ export function calcularRitmo(d: DatosMeta, base: Base, modo: ModoRitmo): Ritmo 
 
   const etiquetaModo = modo === 'mes' ? 'la meta de este mes' : 'facturar la meta todos los meses';
   let veredicto: string;
-  if (pasoN === null || pasoQ === null) veredicto = 'Sin datos: todavía no hay 10 días hábiles de la Agenda para medir el paso actual.';
+  if (pasoN === null || pasoQ === null) veredicto = 'Sin datos: la Agenda todavía no trae 10 días hábiles de pruebas terminadas para medir el paso actual.';
   else {
     const paso = `Con el paso actual (${n1(pasoN)} pruebas por día, ${k(pasoQ)} por día) terminás el mes en ~${k(produccionEstimada!)} de producción de la Agenda.`;
     if (requeridoQ === null || requeridoN === null) veredicto = `${paso} Sin datos para el ritmo requerido${modo === 'mes' && d.diasRestantes <= 0 ? ': el mes ya no tiene días hábiles por delante' : modo === 'mes' ? ': falta la fracción que se factura dentro del mes (Supuestos)' : ''}.`;
@@ -321,7 +330,7 @@ export function calcularPalancas(d: DatosMeta, base: Base, s: Supuestos, nv: Niv
     arma('volumen', vol.some(v => v.holgura !== null) ? potVol : null, vol.reduce((x, v) => x + v.monto, 0), vol.filter(v => v.pedido > 0).map(v => `+${v.cuenta} ${ETIQUETA_LINEA[v.linea].toLowerCase()}`).join(', ') || 'Sin pruebas extra.',
       vol.filter(v => v.exceso > 0).map(v => `${ETIQUETA_LINEA[v.linea]}: ${v.exceso} prueba(s) pasan de la capacidad (${v.capacidad.valor === null ? 'sin datos' : `${Math.round(v.capacidad.valor)} al mes`}): requiere más capacidad, no suman.`), { volumen: vol }),
     arma('cliente_nuevo', tam.valor, cn, tam.valor === null ? 'Sin datos del tamaño típico de un cliente.' : `${Math.max(Math.round(nv.cliente_nuevo.n), 0)} cliente(s) ${nv.cliente_nuevo.tamano}(s) de ${k(tam.valor)} al mes, ${nv.cliente_nuevo.arranque === 'este_mes' ? `desde hoy (${d.diasRestantes} de ${d.diasMes} días hábiles)` : 'desde el mes siguiente'}.`,
-      ['Supuesto: no sale de una lista de clientes, es el tamaño típico de un cliente activo.', ...(nv.cliente_nuevo.arranque === 'proximo_mes' && nv.cliente_nuevo.n > 0 ? ['Arranca el mes siguiente: no suma a la meta de este mes.'] : [])]),
+      ['Supuesto: no sale de una lista de clientes, es el tamaño típico de un cliente con factura en 3 o más de los últimos 12 meses.', ...(nv.cliente_nuevo.arranque === 'proximo_mes' && nv.cliente_nuevo.n > 0 ? ['Arranca el mes siguiente: no suma a la meta de este mes.'] : [])]),
   ];
 }
 

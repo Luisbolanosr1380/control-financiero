@@ -86,6 +86,10 @@ export interface CrudoMeta {
 // ── Medidas ────────────────────────────────────────────────────────────────────────────────────
 export const DETALLE_VIVO = (estado: string): boolean => estado !== 'anulada' && estado !== 'facturada';
 export const UMBRAL_CAIDA = 0.6;
+/** Meses facturados (de los últimos 12) para que un cliente cuente en el tamaño típico de «Cliente nuevo». */
+export const MESES_CLIENTE_ESTABLE = 3;
+/** Meses medidos a partir de los cuales la fracción facturada en el mismo mes deja de ser de confianza baja. */
+export const MESES_FRACCION_CONFIABLE = 3;
 /** Días hábiles de la serie diaria que viaja a la pantalla (12 semanas a la vista + 50 de historia para las comparaciones). */
 export const DIAS_SERIE = 110;
 export const DIAS_GRAFICA = 60;
@@ -128,7 +132,8 @@ export interface LineaMedida {
 export interface MesRitmo {
   mes: string;
   habiles: number;
-  entradasDia: number;
+  /** null = todavía no había expedientes de la Agenda en ese mes. */
+  entradasDia: number | null;
   terminadasDia: PorLinea<number | null>;
   /** Desde qué día cuenta la línea en ese mes, si su cobertura empieza a mitad de mes. */
   desde: PorLinea<string | null>;
@@ -159,7 +164,7 @@ export interface DatosMeta {
   /** Producción de la Agenda del mes de la meta hasta hoy (pruebas con precio). */
   produccionMes: { q: number; n: number };
   /** Fracción de la producción de un mes que se factura en ese mismo mes; medida solo en meses en que ya se facturaba desde la Agenda. */
-  fraccion: { valor: number | null; desde: string | null; meses: { mes: string; producido: number; facturadoMismoMes: number }[] };
+  fraccion: { valor: number | null; desde: string | null; /** Meses con los que se midió (menos de 3 = confianza baja). */ mesesMedidos: number; meses: { mes: string; producido: number; facturadoMismoMes: number }[] };
   recurrentes: { total: number; centros: CentroRecurrente[]; agendaDesde: string | null };
 
   historia: { mes: string; q: number }[];
@@ -263,6 +268,8 @@ export function prepararDatos(crudo: CrudoMeta, mes: string): DatosMeta {
   const entN = tam(entPorDia), entNL = mapaLineas(l => tam(entPorDiaL[l]));
   const sumaRango = (m: ReadonlyMap<string, number>, desde: string, hasta: string): number => { let s = 0; for (const [k, v] of m) if (k >= desde && k <= hasta) s += v; return s; };
 
+  const primeraEntrada = [...entN.keys()].sort()[0] ?? null;
+
   const lineas = mapaLineas<LineaMedida>(l => {
     const terminadasDesde = coberturaDesde(termPorDia[l], hoy), entradasDesde = coberturaDesde(entNL[l], hoy);
     const desde = terminadasDesde && terminadasDesde <= vHasta ? [terminadasDesde, vDesde].sort()[1] : null;
@@ -293,7 +300,7 @@ export function prepararDatos(crudo: CrudoMeta, mes: string): DatosMeta {
     return { mes: m, producido: r2(suma(prod.map(p => p.monto))), facturadoMismoMes: r2(suma(prod.filter(p => mesDe(p.facturaFecha) === m).map(p => p.monto))) };
   }).filter(x => x.producido > 0);
   const producido = suma(mesesFraccion.map(x => x.producido));
-  const fraccion = { valor: producido > 0 ? suma(mesesFraccion.map(x => x.facturadoMismoMes)) / producido : null, desde: agendaDesde, meses: mesesFraccion };
+  const fraccion = { valor: producido > 0 ? suma(mesesFraccion.map(x => x.facturadoMismoMes)) / producido : null, desde: agendaDesde, mesesMedidos: mesesFraccion.length, meses: mesesFraccion };
 
   // ── Recurrentes fuera de la Agenda, por centro de costo ──
   const nombreCentro = new Map(crudo.centros.map(c => [c.id, c.nombre]));
@@ -323,7 +330,7 @@ export function prepararDatos(crudo: CrudoMeta, mes: string): DatosMeta {
     const desde = mapaLineas<string | null>(l => { const c = lineas[l].terminadasDesde; return !c || c > d1 ? null : c > d0 ? c : d0; });
     const delMesL = (l: Linea) => terminadas.filter(p => p.linea === l && desde[l] && p.resultado! >= desde[l]! && p.resultado! <= d1);
     return {
-      mes: m, habiles, entradasDia: habiles ? sumaRango(entN, d0, d1) / habiles : 0, desde: mapaLineas(l => (desde[l] && desde[l]! > d0 ? desde[l] : null)),
+      mes: m, habiles, entradasDia: habiles && primeraEntrada && primeraEntrada <= d1 ? sumaRango(entN, d0, d1) / habiles : null, desde: mapaLineas(l => (desde[l] && desde[l]! > d0 ? desde[l] : null)),
       terminadasDia: mapaLineas(l => (desde[l] && diasHabiles(desde[l]!, d1) > 0 ? delMesL(l).length / diasHabiles(desde[l]!, d1) : null)),
       produccionQ: r2(suma(terminadas.filter(p => p.conPrecio && mesDe(p.resultado) === m).map(p => p.monto))),
       precio: mapaLineas(l => { const c = terminadas.filter(p => p.linea === l && p.conPrecio && mesDe(p.resultado) === m); return c.length ? r2(suma(c.map(p => p.monto)) / c.length) : null; }),
@@ -365,19 +372,20 @@ export function prepararDatos(crudo: CrudoMeta, mes: string): DatosMeta {
 
   // ── Palanca: clientes en caída (promedio de 3 meses < 60 % del de 12) ──
   const m12 = Array.from({ length: 12 }, (_, i) => sumarMeses(mes, -1 - i)), m3 = new Set(m12.slice(0, 3));
-  const porClave = new Map<string, { clienteId: string | null; cliente: string; q12: number; q3: number; ultima: string | null }>();
+  const porClave = new Map<string, { clienteId: string | null; cliente: string; q12: number; q3: number; ultima: string | null; meses: Set<string> }>();
   for (const f of crudo.facturas) {
     if (!f.clave) continue;
-    const a = porClave.get(f.clave) ?? porClave.set(f.clave, { clienteId: f.clienteId, cliente: f.cliente, q12: 0, q3: 0, ultima: null }).get(f.clave)!;
-    if (m12.includes(mesDe(f.fecha))) { a.q12 += f.subtotal; if (m3.has(mesDe(f.fecha))) a.q3 += f.subtotal; }
+    const a = porClave.get(f.clave) ?? porClave.set(f.clave, { clienteId: f.clienteId, cliente: f.cliente, q12: 0, q3: 0, ultima: null, meses: new Set<string>() }).get(f.clave)!;
+    if (m12.includes(mesDe(f.fecha))) { a.q12 += f.subtotal; if (f.subtotal > 0) a.meses.add(mesDe(f.fecha)); if (m3.has(mesDe(f.fecha))) a.q3 += f.subtotal; }
     if (f.fecha <= hoy && (!a.ultima || f.fecha > a.ultima)) { a.ultima = f.fecha; a.cliente = f.cliente; a.clienteId = f.clienteId; }
   }
   const mide12 = m12.every(hayDatos);
   const enCaida: ClienteCaida[] = !mide12 ? [] : [...porClave].map(([clave, a]) => ({ clave, clienteId: a.clienteId, cliente: a.cliente, prom12: r2(a.q12 / 12), prom3: r2(a.q3 / 3), potencial: r2(a.q12 / 12 - a.q3 / 3), ultimaFactura: a.ultima }))
     .filter(c => c.prom12 > 0 && c.prom3 < UMBRAL_CAIDA * c.prom12).sort((a, b) => b.potencial - a.potencial || a.cliente.localeCompare(b.cliente, 'es'));
 
-  // ── Palanca: cliente nuevo (facturación mensual típica de los clientes activos) ──
-  const activos = !mide12 ? [] : [...porClave.values()].filter(a => a.q3 > 0).map(a => a.q12 / 12);
+  // ── Palanca: cliente nuevo (facturación mensual típica de un cliente ESTABLE: con factura en 3 o más de los últimos 12 meses) ──
+  // Los clientes de una sola factura (proyectos, pruebas sueltas) no son el tamaño de un cliente nuevo que se queda.
+  const activos = !mide12 ? [] : [...porClave.values()].filter(a => a.meses.size >= MESES_CLIENTE_ESTABLE).map(a => a.q12 / 12);
   const pc = (p: number): number | null => (activos.length >= 4 ? r2(percentil(activos, p)) : null);
 
   // ── Palanca: subir precio (tarifas estancadas o debajo de la mediana de su servicio, con volumen) ──

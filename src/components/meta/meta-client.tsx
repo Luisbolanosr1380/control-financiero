@@ -21,7 +21,7 @@ import type { EstadoMeta } from '@/lib/db/meta';
 import { etiquetaDia, etiquetaMes, etiquetaMesLarga, mesValido } from '@/lib/meta/calendario';
 import { DIAS_GRAFICA, ETIQUETA_LINEA, LINEAS, type DatosMeta, type Linea } from '@/lib/meta/datos';
 import {
-  NOMBRE_ESCENARIO, PESO_CONFIANZA, Qk, armarEscenario, avancePlan, calcularBase, calcularRitmo, capacidadDe, clienteNuevoDe, escenariosArmados, nivelesCero, planDesdeEscenario, supuestosPorDefecto, validarPlan,
+  NOMBRE_ESCENARIO, PESO_CONFIANZA, Qk, armarEscenario, avancePlan, calcularBase, calcularRitmo, capacidadDe, clienteNuevoDe, escenariosArmados, etiquetaFraccion, nivelesCero, planDesdeEscenario, supuestosPorDefecto, validarPlan,
   type AccionPlan, type Escenario, type EscenarioId, type Esfuerzo, type ModoRitmo, type Nivel3, type Niveles, type PalancaId, type PlanMes, type ResultadoPalanca, type Supuestos, type Tamano, type Valor,
 } from '@/lib/meta/escenarios';
 import { guardarMetaAction, guardarPlanAction, marcarAccionAction } from '@/app/(app)/meta/actions';
@@ -52,6 +52,12 @@ function Origen({ v, defecto }: { v: Valor; defecto?: boolean }) {
   if (v.origen === 'editado') return <span className="badge badge-warn" title="Lo cambiaste en Supuestos" data-origen="editado">editado</span>;
   if (v.origen === 'sin_datos') return <span className="badge badge-mute" data-origen="sin-datos">sin datos</span>;
   return <span className="badge badge-outline" title="Medido con tus datos" data-origen="medido">medido</span>;
+}
+
+function BadgeFraccion({ datos }: { datos: DatosMeta }) {
+  const e = etiquetaFraccion(datos);
+  if (!e) return null;
+  return <span className={`badge ${e.baja ? 'badge-warn' : 'badge-outline'}`} style={{ marginLeft: 4 }} data-fraccion-confianza={e.baja ? 'baja' : 'normal'} title={e.baja ? 'Se midió con menos de 3 meses: tomala como una primera señal. Se puede ajustar en Supuestos.' : 'Medida con 3 meses o más'}>{e.texto}</span>;
 }
 
 function Plegable({ titulo, n, children, abierto = false, id }: { titulo: string; n?: number; children: ReactNode; abierto?: boolean; id?: string }) {
@@ -165,7 +171,7 @@ export function MetaClient({ datos, estado, mes, metaSimulada, puedeGuardar, ver
                   <tr data-fila="B"><td className="cell-strong">B · Listo para facturar</td><td style={NOTA}>Hoy, {etiquetaDia(datos.hoy)}</td><td className="num cell-strong">{Q(Math.round(base.listo))}</td></tr>
                   <tr data-fila="B-cola"><td style={{ paddingLeft: 26 }}>Cola de Por facturar</td><td style={NOTA}>{datos.cola.pruebas} pruebas con precio de {datos.cola.clientes.length} clientes · <Link href="/por-facturar" style={enlace}>Por facturar</Link></td><td className="num">{Q(Math.round(base.cola))}</td></tr>
                   <tr data-fila="B-detalles"><td style={{ paddingLeft: 26 }}>Detalles vivos</td><td style={NOTA}>{datos.detallesVivos.lista.length} detalles en borrador, enviados, con observaciones o aprobados (su subtotal)</td><td className="num">{Q(Math.round(base.detallesVivos))}</td></tr>
-                  <tr data-fila="C"><td className="cell-strong">C · Producción esperada del resto del mes</td><td style={NOTA}>Terminadas por día hábil × {n1(datos.diasRestantes)} días hábiles × precio promedio × fracción que se factura en el mismo mes ({base.fraccion.valor === null ? 'sin datos' : `${(base.fraccion.valor * 100).toFixed(1)} %`}) <Origen v={base.fraccion} /> · <Link href="/por-facturar/produccion" style={enlace}>Producción mensual</Link></td><td className="num cell-strong">{q0(base.produccion)}</td></tr>
+                  <tr data-fila="C"><td className="cell-strong">C · Producción esperada del resto del mes</td><td style={NOTA}>Terminadas por día hábil × {n1(datos.diasRestantes)} días hábiles × precio promedio × fracción que se factura en el mismo mes ({base.fraccion.valor === null ? 'sin datos' : `${(base.fraccion.valor * 100).toFixed(1)} %`}) <Origen v={base.fraccion} />{base.fraccion.origen === 'medido' && <BadgeFraccion datos={datos} />} · <Link href="/por-facturar/produccion" style={enlace}>Producción mensual</Link></td><td className="num cell-strong">{q0(base.produccion)}</td></tr>
                   {base.porLinea.map(l => (
                     <tr key={l.linea} data-fila={`C-${l.linea}`}><td style={{ paddingLeft: 26 }}>{ETIQUETA_LINEA[l.linea]}</td><td style={NOTA}>{l.terminadasDia === null ? 'sin datos de terminadas en la Agenda' : <>{n1(l.terminadasDia)} terminadas por día · {q0(l.precio)} por prueba · {q0(l.qDia)} por día · datos desde {l.desde ? etiquetaDia(l.desde, datos.hoy) : '—'}</>}</td><td className="num">{q0(l.esperado)}</td></tr>
                   ))}
@@ -510,7 +516,7 @@ function TarjetaPalanca({ p, datos, sup, setSup, niveles, editable, mover, puede
 function PanelSupuestos({ datos, sup, setSup }: { datos: DatosMeta; sup: Supuestos; setSup: (f: (s: Supuestos) => Supuestos) => void }) {
   const campo = (id: string, etiqueta: string, v: Valor, medido: number | null, escala: number, sufijo: string, poner: (x: number | null) => void, nota: string, defecto = false) => (
     <div data-supuesto={id} style={{ display: 'grid', gap: 3 }}>
-      <div style={{ fontSize: 12.5, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className="cell-strong">{etiqueta}</span> <Origen v={v} defecto={defecto} /></div>
+      <div style={{ fontSize: 12.5, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className="cell-strong">{etiqueta}</span> <Origen v={v} defecto={defecto} />{id === 'fraccion' && v.origen === 'medido' && <BadgeFraccion datos={datos} />}</div>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
         <input className="input num" inputMode="decimal" style={{ width: 110 }} value={v.origen === 'editado' && v.valor !== null ? String(Math.round(v.valor * escala * 100) / 100) : ''} placeholder={medido === null ? 'sin datos' : String(Math.round(medido * escala * 100) / 100)} onChange={e => { const t = e.target.value.trim(); poner(t === '' ? null : Math.max(aNumero(t), 0) / escala); }} aria-label={etiqueta} />
         <span style={{ fontSize: 12 }}>{sufijo}</span>
@@ -528,7 +534,7 @@ function PanelSupuestos({ datos, sup, setSup }: { datos: DatosMeta; sup: Supuest
           fr.meses.length ? `Medida: ${fr.meses.map(m => `${etiquetaMes(m.mes)} ${Qk(m.facturadoMismoMes)} de ${Qk(m.producido)}`).join(' · ')}. Solo cuentan los meses en que ya se facturaba desde la Agenda (desde ${fr.desde ? etiquetaMes(fr.desde) : '—'}).` : 'Sin datos: todavía no hay un mes con facturas salidas de la Agenda. Escribí un valor para proyectar la producción.')}
         {campo('recurrentes', 'Recurrentes fuera de la Agenda', { valor: sup.recurrentes ?? datos.recurrentes.total, origen: sup.recurrentes !== null ? 'editado' : 'medido' }, datos.recurrentes.total, 1, 'Q al mes', x => setSup(s => ({ ...s, recurrentes: x })), `Medido: promedio de ${etiquetaMes(datos.ventana.meses[0])} a ${etiquetaMes(datos.ventana.meses[2])} por centro de costo.`)}
         {LINEAS.map(l => <div key={l}>{campo(`capacidad-${l}`, `Capacidad · ${ETIQUETA_LINEA[l]}`, capacidadDe(datos, sup, l), datos.lineas[l].capacidadMes, 1, 'pruebas al mes', x => setSup(s => ({ ...s, capacidad: { ...s.capacidad, [l]: x } })), datos.lineas[l].capacidadMes === null ? 'Sin datos de terminadas.' : `Medido: máximo mensual histórico de terminadas (${etiquetaMes(datos.lineas[l].capacidadMesDe!)}); datos desde ${datos.lineas[l].terminadasDesde ? etiquetaDia(datos.lineas[l].terminadasDesde!, datos.hoy) : '—'}.`)}</div>)}
-        {(['chico', 'mediano', 'grande'] as const).map((t, i) => <div key={t}>{campo(`cliente-${t}`, `Cliente nuevo ${t}`, clienteNuevoDe(datos, sup, t), datos.clienteNuevo[t], 1, 'Q al mes', x => setSup(s => ({ ...s, clienteNuevo: { ...s.clienteNuevo, [t]: x } })), `Medido: ${['cuartil inferior', 'mediana', 'cuartil superior'][i]} de la facturación mensual (promedio de 12 meses) de los ${datos.clienteNuevo.activos} clientes con factura en los últimos 3 meses.`)}</div>)}
+        {(['chico', 'mediano', 'grande'] as const).map((t, i) => <div key={t}>{campo(`cliente-${t}`, `Cliente nuevo ${t}`, clienteNuevoDe(datos, sup, t), datos.clienteNuevo[t], 1, 'Q al mes', x => setSup(s => ({ ...s, clienteNuevo: { ...s.clienteNuevo, [t]: x } })), `Medido: ${['cuartil inferior', 'mediana', 'cuartil superior'][i]} de la facturación mensual (promedio de 12 meses) de los ${datos.clienteNuevo.activos} clientes con factura en 3 o más de los últimos 12 meses.`)}</div>)}
         {campo('tope-precio', 'Tope del aumento de precio', { valor: sup.topePrecio, origen: sup.topePrecio === 0.1 ? 'medido' : 'editado' }, 0.1, 100, '%', x => setSup(s => ({ ...s, topePrecio: x === null ? 0.1 : Math.min(x, 1) })), 'Tope del escenario «Precio» y del control de la palanca (10 % por defecto). Un aumento se simula a volumen constante: puede reducir volumen.', true)}
       </div>
     </div>

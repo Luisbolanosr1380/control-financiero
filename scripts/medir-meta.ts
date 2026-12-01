@@ -26,7 +26,7 @@ const d1 = (n: number | null | undefined) => (n === null || n === undefined ? 's
 (async () => {
   const { cargarCrudoMeta } = await import('../src/lib/db/meta');
   const { prepararDatos, LINEAS, ETIQUETA_LINEA } = await import('../src/lib/meta/datos');
-  const { calcularBase, calcularRitmo, escenariosArmados, supuestosPorDefecto } = await import('../src/lib/meta/escenarios');
+  const { calcularBase, calcularRitmo, escenariosArmados, etiquetaFraccion, supuestosPorDefecto } = await import('../src/lib/meta/escenarios');
   const { etiquetaMes, etiquetaDia, sumarMeses, mesDe } = await import('../src/lib/meta/calendario');
   const { obtenerFechaHoyGuatemala } = await import('../src/lib/utils/fechas');
   const hoy = process.argv[5] ?? obtenerFechaHoyGuatemala();
@@ -42,7 +42,7 @@ const d1 = (n: number | null | undefined) => (n === null || n === undefined ? 's
   console.log('\nBASE');
   console.log(`  A ya facturado            ${q(b.facturado)} (${d.facturado.facturas} facturas)`);
   console.log(`  B listo para facturar     ${q(b.listo)} = cola ${q(d.cola.total)} (${d.cola.pruebas} pruebas, ${d.cola.clientes.length} clientes) + detalles vivos ${q(d.detallesVivos.total)} (${d.detallesVivos.lista.length})`);
-  console.log(`  C producción esperada     ${q(b.produccion)} · fracción facturada en el mismo mes ${d.fraccion.valor === null ? 'sin datos' : (d.fraccion.valor * 100).toFixed(1) + ' %'} (${d.fraccion.meses.map(m => `${etiquetaMes(m.mes)}: ${q(m.facturadoMismoMes)} de ${q(m.producido)}`).join('; ') || 'sin meses medibles'})`);
+  console.log(`  C producción esperada     ${q(b.produccion)} · fracción facturada en el mismo mes ${d.fraccion.valor === null ? 'sin datos' : (d.fraccion.valor * 100).toFixed(1) + ' %'} [${etiquetaFraccion(d)?.texto ?? 'sin medida'}] (${d.fraccion.meses.map(m => `${etiquetaMes(m.mes)}: ${q(m.facturadoMismoMes)} de ${q(m.producido)}`).join('; ') || 'sin meses medibles'})`);
   for (const l of b.porLinea) console.log(`      ${ETIQUETA_LINEA[l.linea].padEnd(16)} ${d1(l.terminadasDia)} terminadas/día · precio ${q(l.precio)} · ${q(l.qDia)}/día → ${q(l.esperado)} · datos desde ${l.desde ? etiquetaDia(l.desde, hoy) : 'sin datos'}`);
   console.log(`  D recurrentes fuera Agenda ${q(b.recurrentes.valor)} · ${d.recurrentes.centros.map(c => `${c.nombre} ${q(c.promedio)}${c.cubiertoPorAgenda ? ` (solo desde ${d.recurrentes.agendaDesde ? etiquetaMes(d.recurrentes.agendaDesde) : '—'})` : ''}`).join(' · ')}`);
   console.log(`  PROYECCIÓN ${q(b.proyeccion)} · BRECHA ${q(b.brecha)} · piso (A+C+D) ${q(b.piso)} · falta sin lo listo ${q(b.faltante)}`);
@@ -59,7 +59,7 @@ const d1 = (n: number | null | undefined) => (n === null || n === undefined ? 's
   console.log(`  clientes en caída: ${d.enCaida.clientes.length}, potencial ${q(d.enCaida.potencial)} · ${d.enCaida.clientes.slice(0, 6).map(c => `${c.cliente} (${q(c.prom12)} → ${q(c.prom3)})`).join(' · ')}`);
   console.log(`  subir precio: ${d.tarifas.candidatas.length} tarifas con volumen (${d.tarifas.estancadas} estancadas, ${d.tarifas.bajoMediana} debajo de la mediana), ${q(d.tarifas.baseMes)} al mes`);
   console.log(`  capacidad (máximo mensual): ${LINEAS.map(l => `${ETIQUETA_LINEA[l]} ${d.lineas[l].capacidadMes ?? 'sin datos'}${d.lineas[l].capacidadMesDe ? ` (${etiquetaMes(d.lineas[l].capacidadMesDe!)})` : ''}`).join(' · ')}`);
-  console.log(`  cliente nuevo (${d.clienteNuevo.activos} activos): chico ${q(d.clienteNuevo.chico)} · mediano ${q(d.clienteNuevo.mediano)} · grande ${q(d.clienteNuevo.grande)} al mes`);
+  console.log(`  cliente nuevo (${d.clienteNuevo.activos} clientes con factura en 3+ de los últimos 12 meses): chico ${q(d.clienteNuevo.chico)} · mediano ${q(d.clienteNuevo.mediano)} · grande ${q(d.clienteNuevo.grande)} al mes`);
   console.log('\nESCENARIOS');
   for (const e of escenariosArmados(d, b, s)) {
     console.log(`  ${e.nombre}: timing ${q(e.timing)} + recurrente ${q(e.recurrente)} = ${q(e.total)} (ponderado ${q(e.ponderado)}) → proyectado ${q(e.proyectado)} · ${e.restante <= 0 ? `meta cubierta (sobran ${q(-e.restante)})` : `faltan ${q(e.restante)}`}`);

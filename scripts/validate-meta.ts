@@ -20,7 +20,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { diasHabiles, esHabil, habilDe, listaHabiles, pascua, pesoHabil, sumarDias } from '../src/lib/meta/calendario';
 import { prepararDatos, r2, type CrudoMeta, type FacturaCruda, type PruebaCruda, type TarifaCruda } from '../src/lib/meta/datos';
-import { armarEscenario, avancePlan, calcularBase, calcularRitmo, escenariosArmados, nivelesCero, planDesdeEscenario, supuestosPorDefecto, validarPlan, type PlanMes } from '../src/lib/meta/escenarios';
+import { armarEscenario, avancePlan, calcularBase, calcularRitmo, escenariosArmados, etiquetaFraccion, nivelesCero, planDesdeEscenario, supuestosPorDefecto, validarPlan, type PlanMes } from '../src/lib/meta/escenarios';
 
 const MODO = (process.argv[2] ?? '').toLowerCase();
 if (MODO && MODO !== 'local' && MODO !== 'hit') { console.error('Este validador solo escribe en un Postgres en memoria (local) o en HIT (hit). Sin argumento corre A y B.'); process.exit(2); }
@@ -151,6 +151,9 @@ async function dbLocal(): Promise<Db> {
   const fr = 16_800 / 35_700;
   ok(cerca(d.fraccion.valor, fr, 1e-9) && d.fraccion.desde === '2026-10' && d.fraccion.meses.length === 1 && d.fraccion.meses[0].producido === 35_700 && d.fraccion.meses[0].facturadoMismoMes === 16_800,
     'fracción facturada en el mismo mes MEDIDA: Q16,800 de Q35,700 de octubre = 47.1 % (agosto y septiembre no cuentan: la Agenda todavía no facturaba)');
+  const tresMeses = { ...d, fraccion: { ...d.fraccion, mesesMedidos: 3 } }, dosMeses = { ...d, fraccion: { ...d.fraccion, mesesMedidos: 2 } };
+  ok(d.fraccion.mesesMedidos === 1 && etiquetaFraccion(d)!.texto === 'medida con 1 mes · confianza baja' && etiquetaFraccion(d)!.baja && etiquetaFraccion(dosMeses)!.texto === 'medida con 2 meses · confianza baja' && etiquetaFraccion(tresMeses)!.texto === 'medida con 3 meses' && !etiquetaFraccion(tresMeses)!.baja,
+    'la fracción medida con un solo mes se etiqueta «medida con 1 mes · confianza baja» hasta que haya 3 meses medidos');
   const so = d.lineas.socio, po = d.lineas.poligrafo, ot = d.lineas.otros;
   ok(cerca(so.terminadasDia, 2, 1e-9) && cerca(so.qDia, 800, 1e-9) && so.precio === 400 && so.habilesVentana === 63 && so.terminadasDesde === '2026-07-01', 'socio: 2 terminadas por día hábil × Q400 = Q800 por día, sobre los 63 días hábiles de la ventana');
   ok(cerca(po.terminadasDia, 3, 1e-9) && cerca(po.qDia, 900, 1e-9) && po.terminadasDesde === '2026-10-01' && po.ventanaDesde === '2026-10-01' && po.habilesVentana === 21, 'polígrafo: en la Agenda desde el 1-oct → su ritmo (3 por día, Q900) se mide solo sobre los 21 días con datos, no sobre 63');
@@ -190,6 +193,9 @@ async function dbLocal(): Promise<Db> {
   const record = sembrar(); for (let i = 0; i < 9; i++) record.pruebas.push({ ...record.pruebas.find(p => p.linea === 'poligrafo' && p.conPrecio)!, id: `r${i}`, expedienteId: `re${i}`, ingreso: '2026-11-12', resultado: '2026-11-12' });
   const dr = prepararDatos(record, MES);
   ok(dr.lineas.poligrafo.maxDia === 12 && dr.lineas.poligrafo.maxDiaFecha === '2026-11-12' && calcularRitmo(dr, calcularBase(dr, META, s), 'mes').alertas.some(a => a.tipo === 'capacidad' && /máximo histórico diario/.test(a.texto)), 'alerta de capacidad al tope: un día de los últimos 10 marcó el máximo histórico diario (12 polígrafos el 12-nov)');
+  const vacio = prepararDatos({ ...crudo, pruebas: [], expedientes: [], cola: [], detalles: [], tarifas: [] }, MES), rv = calcularRitmo(vacio, calcularBase(vacio, META, s), 'mes');
+  ok(rv.pasoN === null && rv.pasoQ === null && rv.llega === null && /^Sin datos/.test(rv.veredicto) && rv.alertas.length === 0 && vacio.mesesRitmo.every(m => m.entradasDia === null) && calcularBase(vacio, META, s).produccion === null,
+    'una empresa sin datos de la Agenda (HIT): el ritmo dice «Sin datos», no «0 pruebas por día»; entradas por mes «sin datos»; C no suma');
   ok(so.rezago === 7 && po.rezago === 0 && ot.rezago === null, 'rezago medido (mediana de ingreso a resultado): socio 7 días, polígrafo 0, otros sin datos');
   ok(!!g && g.ultimas4 === 36 && cerca(g.promedioPrevio, 220 / 3, 1e-9) && cerca(g.perdidas, 220 / 3 - 36, 1e-9) && g.qPerdida === null && d.mesesRitmo.length === 3 && d.mesesRitmo[0].terminadasDia.poligrafo === null && cerca(d.mesesRitmo[2].terminadasDia.poligrafo, 3, 1e-9), '«Quién trae menos»: el cliente que dejó de mandar expedientes aparece (sin precio promedio → Q «sin datos»); polígrafo en agosto «sin datos», en octubre 3 por día');
   ok(cerca(d.mesesRitmo[1].entradasDia, (21 * 2 + 21 * 4 + 2) / 21, 1e-9), 'entradas de septiembre: todos los expedientes no eliminados (también el excluido y el que no tiene pruebas) ÷ 21 días hábiles');
@@ -211,7 +217,15 @@ async function dbLocal(): Promise<Db> {
   ok(po.capacidadMes === 63 && vp.holgura === 0 && vp.cuenta === 0 && vp.exceso === 5 && vp.monto === 0 && vo.holgura === null && vo.cuenta === 0 && pal('volumen').monto === 10_800 && pal('volumen').avisos.filter(a => /requiere más capacidad/.test(a)).length === 3,
     'TOPE DE CAPACIDAD · polígrafo ya está en su máximo (63): las 5 extra no suman; otros sin datos de capacidad: tampoco suma');
   ok(armarEscenario('propio', d, b, { ...s, capacidad: { ...s.capacidad, poligrafo: 70 } }, { ...nivelesCero(), volumen: { poligrafo: 5, socio: 0, otros: 0 } }).palancas.find(p => p.id === 'volumen')!.monto === 1_500, 'capacidad editable en Supuestos: con 70 polígrafos al mes, las 5 extra sí suman (Q1,500)');
-  ok(d.clienteNuevo.activos === 3 && d.clienteNuevo.mediano === null && pal('cliente_nuevo').monto === 0 && pal('cliente_nuevo').potencial === null && pal('cliente_nuevo').avisos.some(a => /Supuesto/.test(a)), 'Cliente nuevo: con 3 clientes activos no hay tamaño típico → «sin datos», no suma; va marcado como supuesto');
+  ok(d.clienteNuevo.activos === 2 && d.clienteNuevo.mediano === null && pal('cliente_nuevo').monto === 0 && pal('cliente_nuevo').potencial === null && pal('cliente_nuevo').avisos.some(a => /Supuesto/.test(a)), 'Cliente nuevo: solo 2 clientes con factura en 3 o más de los últimos 12 meses (C y F) → no hay tamaño típico: «sin datos», no suma; va marcado como supuesto');
+  // tamaño por defecto: p25 / mediana / p75 de la facturación mensual de los clientes con ≥ 3 meses facturados en los últimos 12
+  const estables = sembrar();
+  const fx = (clave: string, mes: string, q: number): FacturaCruda => ({ id: `X-${clave}-${mes}`, clave, clienteId: null, cliente: `Estable ${clave}`, fecha: `${mes}-05`, subtotal: q, centroId: 'TT', deAgenda: false });
+  for (const [clave, q] of [['e1', 1_200], ['e2', 2_400], ['e3', 4_800]] as const) for (const m of ['2026-02', '2026-03', '2026-04']) estables.facturas.push(fx(clave, m, q));
+  estables.facturas.push(fx('grande-una-vez', '2026-10', 900_000), fx('dos-meses', '2026-05', 60_000), fx('dos-meses', '2026-06', 60_000));
+  const de = prepararDatos(estables, MES).clienteNuevo;
+  // grupo: C (9,600 ÷ 12 = 800), F (101,200 ÷ 12 = 8,433.33), e1 (300), e2 (600), e3 (1,200) → ordenado 300, 600, 800, 1,200, 8,433.33
+  ok(de.activos === 5 && de.chico === 600 && de.mediano === 800 && de.grande === 1_200, 'Cliente nuevo: el tamaño sale de los 5 clientes con ≥ 3 meses facturados en los últimos 12 (chico = p25 Q600, mediano = mediana Q800, grande = p75 Q1,200); el de una sola factura de Q900,000 y el de 2 meses no entran');
   const conTam = { ...s, clienteNuevo: { chico: 500, mediano: 2_100, grande: 6_000 } };
   ok(armarEscenario('propio', d, b, conTam, { ...nivelesCero(), cliente_nuevo: { n: 2, tamano: 'mediano', arranque: 'este_mes' } }).total === 2_000 && armarEscenario('propio', d, b, conTam, { ...nivelesCero(), cliente_nuevo: { n: 2, tamano: 'mediano', arranque: 'proximo_mes' } }).total === 0,
     'Cliente nuevo: 2 medianos de Q2,100 al mes desde hoy = prorrateo por 10 de 21 días hábiles = Q2,000; si arrancan el mes siguiente no suman a este mes');

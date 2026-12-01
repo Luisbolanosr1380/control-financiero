@@ -8,6 +8,11 @@
  *  · contador: entra a /meta. · lectura: /meta por URL → /no-acceso y sin ítem en el menú.
  * Usuarios descartables de Clerk, que se borran al terminar.
  *
+ * Con --guardar (SOLO HIT; se niega con cualquier otra base): además guarda de verdad desde la pantalla, en el mes de
+ * --mes, que no puede tener meta ni plan previos: Guardar meta → recargar → sigue guardada; Guardar como Plan del mes
+ * (responsable y fecha por acción) → aparece «Plan del mes» con su avance; marcar una acción como hecha; guardar otro
+ * plan lo reemplaza; la tarjeta del Dashboard (si --mes es el mes en curso). Al terminar borra la meta y el plan de ese mes.
+ *
  * Uso: npx tsx scripts/e2e-meta.ts --env golden --base http://localhost:3015 --out /ruta/capturas [--mes 2026-12] [--meta 350000]
  */
 import fs from 'node:fs';
@@ -20,6 +25,8 @@ const BASE = arg('--base', 'http://localhost:3015').replace(/\/$/, '');
 const OUT = arg('--out', path.join(os.tmpdir(), 'e2e-meta'));
 const CHROME = arg('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const MES = arg('--mes', '2026-12'), META = arg('--meta', '350000');
+const GUARDAR = process.argv.includes('--guardar');
+if (GUARDAR && ENV !== 'hit') { console.error('--guardar escribe en la base: solo se permite con --env hit.'); process.exit(2); }
 for (const line of fs.readFileSync(path.join(process.cwd(), ENV === 'hit' ? '.env.hit.vercel' : '.env.local'), 'utf8').split('\n')) {
   const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
   const [k, ...r] = t.split('=');
@@ -65,6 +72,7 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHT
     // ── admin, 1280 px ──
     const A = await entrar('admin', 1280);
     const url = `${BASE}/meta?mes=${MES}&meta=${META}`;
+    if (!GUARDAR) {
     await A.page.goto(url);
     await A.page.waitForSelector('[data-pagina="meta"] [data-seccion="escenarios"] [data-palanca]');
     await A.page.waitForSelector('[data-grafica="ritmo"] .recharts-bar-rectangle');
@@ -130,6 +138,105 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHT
     }
     ok(A.erroresJs.length === 0, `sin errores de JavaScript en la página${A.erroresJs.length ? ': ' + A.erroresJs.join(' | ').slice(0, 200) : ''}`);
 
+    }
+    // ── guardar de verdad (solo HIT) ──
+    if (GUARDAR) {
+      const { supabase } = await import('../src/lib/supabase/client');
+      const sb = supabase()!;
+      const dia = `${MES}-01`; let otroMes: string | null = null;
+      const previa = await sb.from('meta_mensual').select('mes').eq('mes', dia), planPrevio = await sb.from('meta_plan').select('id').eq('mes', dia);
+      if (previa.error || planPrevio.error) throw new Error(`HIT sin la 038: ${previa.error?.message ?? planPrevio.error?.message}`);
+      if ((previa.data ?? []).length || (planPrevio.data ?? []).length) throw new Error(`${MES} ya tiene meta o plan en HIT: elegí otro mes con --mes (no se pisa nada que no haya creado esta prueba).`);
+      try {
+        await A.page.goto(`${BASE}/meta?mes=${MES}`);
+        await A.page.waitForSelector('[data-pagina="meta"] [data-seccion="escenarios"] [data-palanca]');
+        ok(await A.page.evaluate(() => !document.querySelector('[data-falta-038]')), 'HIT tiene la 038: no aparece el aviso de migración faltante');
+        await A.page.fill('[data-campo="meta"]', META);
+        await A.page.click('[data-accion="guardar-meta"]');
+        await A.page.waitForFunction(() => /Guardada/.test(document.querySelector('[data-estado-meta]')?.textContent ?? ''), null, { timeout: 30_000 });
+        const fila = await sb.from('meta_mensual').select('mes, monto_sin_iva, creado_por').eq('mes', dia);
+        await A.page.reload();
+        await A.page.waitForSelector('[data-pagina="meta"] [data-seccion="escenarios"] [data-palanca]');
+        const tras = await A.page.evaluate(() => ({ meta: (document.querySelector('[data-campo="meta"]') as HTMLInputElement).value, estado: (document.querySelector('[data-estado-meta]')?.textContent ?? '').trim() }));
+        ok((fila.data ?? []).length === 1 && Number(fila.data![0].monto_sin_iva) === Number(META) && /e2e\.meta\.admin/.test(String(fila.data![0].creado_por)) && tras.meta === META && /^Guardada por e2e\.meta\.admin/.test(tras.estado), `GUARDAR META desde la pantalla: una fila en meta_mensual (${MES}, Q${META}, creado_por el usuario) y al recargar sigue ahí: «${tras.estado}»`);
+
+        // plan: escenario propio con una palanca que no depende de los datos de la base (cliente nuevo con tamaño editado en Supuestos)
+        await A.page.fill('[data-supuesto="cliente-mediano"] input', '6300');
+        await A.page.click('[data-escenario="propio"]');
+        await A.page.fill('[data-control="cliente-n"]', '2');
+        await A.page.waitForFunction(() => Number(document.querySelector('[data-palanca="cliente_nuevo"]')?.getAttribute('data-monto')) > 0);
+        const esperadas = await A.page.evaluate(() => [...document.querySelectorAll('[data-palanca]')].filter(p => Number(p.getAttribute('data-monto')) > 0).map(p => `${p.getAttribute('data-palanca')}=${p.getAttribute('data-monto')}`));
+        await A.page.click('[data-accion="guardar-plan"]');
+        await A.page.waitForSelector('[data-modal="plan"] [data-accion-borrador]');
+        await A.page.click('[data-accion="confirmar-plan"]');
+        await A.page.waitForTimeout(800);
+        const sinResp = await sb.from('meta_plan').select('id').eq('mes', dia);
+        ok((sinResp.data ?? []).length === 0 && await A.page.evaluate(() => !!document.querySelector('[data-modal="plan"]')), 'plan sin responsable: no se guarda y el modal sigue abierto');
+        const n = await A.page.locator('[data-modal="plan"] [data-campo="responsable"]').count();
+        for (let i = 0; i < n; i++) { await A.page.locator('[data-modal="plan"] [data-campo="responsable"]').nth(i).fill(`Responsable ${i + 1}`); await A.page.locator('[data-modal="plan"] [data-campo="fecha"]').nth(i).fill(`${MES}-28`); }
+        await A.page.fill('[data-campo="plan-nombre"]', 'Plan E2E');
+        await A.page.click('[data-accion="confirmar-plan"]');
+        await A.page.waitForSelector('[data-seccion="plan"] [data-accion-plan]', { timeout: 30_000 });
+        const plan1 = await sb.from('meta_plan').select('id, nombre, escenario, meta_sin_iva, creado_por, meta_plan_accion(palanca, tipo, responsable, fecha_limite, monto_objetivo, clientes, hecha)').eq('mes', dia);
+        const acc = ((plan1.data?.[0]?.meta_plan_accion ?? []) as { palanca: string; tipo: string; responsable: string; fecha_limite: string; monto_objetivo: number; clientes: string[]; hecha: boolean }[]);
+        const vista = await A.page.evaluate(() => ({ titulo: (document.querySelector('[data-seccion="plan"] .card-title')?.textContent ?? '').trim(), filas: [...document.querySelectorAll('[data-seccion="plan"] [data-accion-plan]')].map(f => `${f.getAttribute('data-accion-plan')}: avance ${f.querySelector('[data-avance]')?.getAttribute('data-avance')}`) }));
+        ok((plan1.data ?? []).length === 1 && plan1.data![0].nombre === 'Plan E2E' && plan1.data![0].escenario === 'propio' && Number(plan1.data![0].meta_sin_iva) === Number(META) && /e2e\.meta\.admin/.test(String(plan1.data![0].creado_por)) && acc.length === esperadas.length && acc.length >= 1 && acc.every(a => /^Responsable \d$/.test(a.responsable) && a.fecha_limite === `${MES}-28`) && esperadas.every(p => acc.some(a => a.palanca === p.split('=')[0] && Math.round(Number(a.monto_objetivo)) === Number(p.split('=')[1]))),
+          `GUARDAR PLAN desde la pantalla: meta_plan «Plan E2E» (escenario propio, Q${META}) con ${acc.length} acción(es) (${acc.map(a => `${a.palanca} · ${a.tipo} · Q${Math.round(Number(a.monto_objetivo))} · ${a.responsable} · ${a.fecha_limite} · ${a.clientes.length} clientes`).join('; ')})`);
+        ok(/Plan E2E/.test(vista.titulo) && vista.filas.length === acc.length && vista.filas.every(f => /avance (\d+|sin-lista)$/.test(f)), `la página muestra «${vista.titulo}» con el avance de cada acción: ${vista.filas.join(' · ')}`);
+
+        // marcar una acción como hecha
+        await A.page.locator('[data-seccion="plan"] [data-accion-plan] input[type="checkbox"]').first().click();   // controlado: se tilda cuando el servidor confirma y la página refresca
+        await A.page.waitForFunction(() => (document.querySelector('[data-seccion="plan"] [data-accion-plan] input[type="checkbox"]') as HTMLInputElement | null)?.checked === true, null, { timeout: 30_000 });
+        const hecha = await sb.from('meta_plan_accion').select('hecha').eq('plan_id', plan1.data![0].id).eq('hecha', true);
+        ok((hecha.data ?? []).length === 1, 'marcar una acción como hecha queda guardado en meta_plan_accion');
+
+        // guardar otro plan en el mismo mes lo reemplaza
+        await A.page.fill('[data-supuesto="cliente-mediano"] input', '6300');
+        await A.page.click('[data-escenario="propio"]');
+        await A.page.fill('[data-control="cliente-n"]', '4');
+        await A.page.waitForFunction(() => Number(document.querySelector('[data-palanca="cliente_nuevo"]')?.getAttribute('data-monto')) > 0);
+        await A.page.click('[data-accion="guardar-plan"]');
+        await A.page.waitForSelector('[data-modal="plan"] [data-accion-borrador]');
+        const aviso = await A.page.evaluate(() => /guardar lo reemplaza/.test(document.querySelector('[data-modal="plan"]')?.textContent ?? ''));
+        const n2 = await A.page.locator('[data-modal="plan"] [data-campo="responsable"]').count();
+        for (let i = 0; i < n2; i++) { await A.page.locator('[data-modal="plan"] [data-campo="responsable"]').nth(i).fill('Otra persona'); await A.page.locator('[data-modal="plan"] [data-campo="fecha"]').nth(i).fill(`${MES}-27`); }
+        await A.page.fill('[data-campo="plan-nombre"]', 'Plan E2E 2');
+        await A.page.click('[data-accion="confirmar-plan"]');
+        await A.page.waitForFunction(() => /Plan E2E 2/.test(document.querySelector('[data-seccion="plan"] .card-title')?.textContent ?? '') && !document.querySelector('[data-modal="plan"]'), null, { timeout: 30_000 });
+        const plan2 = await sb.from('meta_plan').select('id, nombre, meta_plan_accion(palanca, responsable, hecha, monto_objetivo)').eq('mes', dia);
+        const acc2 = (plan2.data?.[0]?.meta_plan_accion ?? []) as { responsable: string; hecha: boolean; monto_objetivo: number }[];
+        ok(aviso && (plan2.data ?? []).length === 1 && plan2.data![0].id === plan1.data![0].id && plan2.data![0].nombre === 'Plan E2E 2' && acc2.length === n2 && acc2.every(a => a.responsable === 'Otra persona' && !a.hecha) && Number(acc2[0].monto_objetivo) > Number(acc[0].monto_objetivo),
+          `guardar otro plan en el mismo mes avisa y REEMPLAZA: sigue habiendo un solo plan («Plan E2E 2»), con sus acciones nuevas (Q${Math.round(Number(acc2[0]?.monto_objetivo))}) y sin las anteriores`);
+
+        // tarjeta del Dashboard: necesita meta guardada en el mes en curso
+        const mesHoy = new Date(Date.now() - 6 * 3600_000).toISOString().slice(0, 7);
+        if (MES !== mesHoy) {
+          const hay = await sb.from('meta_mensual').select('mes').eq('mes', `${mesHoy}-01`);
+          if ((hay.data ?? []).length) console.log(`  · ${mesHoy} ya tiene meta en HIT: la tarjeta se prueba con esa, sin tocarla`);
+          else {
+            otroMes = mesHoy;
+            await A.page.goto(`${BASE}/meta?mes=${mesHoy}`);
+            await A.page.waitForSelector('[data-pagina="meta"] [data-campo="meta"]');
+            await A.page.fill('[data-campo="meta"]', META);
+            await A.page.click('[data-accion="guardar-meta"]');
+            await A.page.waitForFunction(() => /Guardada/.test(document.querySelector('[data-estado-meta]')?.textContent ?? ''), null, { timeout: 30_000 });
+          }
+        }
+        await A.page.goto(`${BASE}/dashboard`);
+        await A.page.waitForSelector('[data-tarjeta="meta-del-mes"]', { timeout: 30_000 });
+        const tarjeta = await A.page.evaluate(() => (document.querySelector('[data-tarjeta="meta-del-mes"]')?.textContent ?? '').replace(/\s+/g, ' ').trim());
+        ok(/^Meta del mes: \d+ % · (faltan Q|meta cubierta)/.test(tarjeta), `Dashboard: tarjeta «${tarjeta}»`);
+        await A.page.click('[data-tarjeta="meta-del-mes"]');
+        await A.page.waitForURL(u => u.pathname === '/meta');
+        ok(true, 'la tarjeta del Dashboard lleva a /meta');
+        await A.page.screenshot({ path: path.join(OUT, `meta-${ENV}-plan-guardado.png`), fullPage: true });
+      } finally {
+        const p = await sb.from('meta_plan').delete().eq('mes', dia).select('id'), m = await sb.from('meta_mensual').delete().in('mes', otroMes ? [dia, `${otroMes}-01`] : [dia]).select('mes');
+        console.log(`  (limpieza en HIT: ${(p.data ?? []).length} plan y ${(m.data ?? []).length} meta(s) creados por esta prueba (${MES}${otroMes ? ` y ${otroMes}` : ''}) borrados${p.error || m.error ? ` · ERROR ${p.error?.message ?? m.error?.message}` : ''})`);
+      }
+    }
+
+    if (!GUARDAR) {
     // 390 px
     await A.page.setViewportSize({ width: 390, height: 844 });
     await A.page.goto(url);
@@ -146,6 +253,7 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHT
     await A.page.click('[data-accion="simular-meta"]');
     await A.page.waitForURL(u => u.pathname === '/meta');
     ok(true, 'Mapa de precios: el botón «Simular meta» lleva a /meta');
+    }
     await A.ctx.close();
 
     // ── contador ──
