@@ -100,16 +100,49 @@ export interface FacturaCedible {
   fechaEmision: string;
   total: number;
   saldo: number;         // total − cobros − NC activas (lo que la app ya calcula como balance)
+  /** 'activa' = con saldo por cobrar; 'anulada' / 'cobrada' = cerrada, se cede solo para VINCULARLA al factoraje. */
+  situacion: SituacionCedible;
+  /** Máximo a ceder: el saldo si está activa; el total si está anulada o cobrada. */
+  tope: number;
 }
 
-/** Facturas activas con saldo por cobrar y sin cesión activa. */
-export async function getFacturasCedibles(): Promise<FacturaCedible[]> {
+export type SituacionCedible = 'activa' | 'anulada' | 'cobrada';
+
+const ESTADOS_ACTIVOS = new Set(['emitida', 'pendiente', 'cobrado_parcial']);
+
+/**
+ * Situación de una factura frente al factoraje. Una factura anulada (o
+ * refacturada) o ya cobrada se puede VINCULAR al factoraje que se pidió con
+ * ella: al banco se le paga igual aunque la factura se haya anulado después.
+ * Para esas el tope es el total (no tiene saldo por cobrar).
+ */
+function situacionCedible(estadoBruto: string, balance: number): SituacionCedible | null {
+  if (ESTADOS_ACTIVOS.has(estadoBruto)) return balance > 0 ? 'activa' : null;
+  if (estadoBruto === 'anulado' || estadoBruto === 'refacturado') return 'anulada';
+  if (estadoBruto === 'cobrado') return 'cobrada';
+  return null;
+}
+
+/**
+ * Facturas sin cesión activa que se pueden ceder: las activas con saldo por
+ * cobrar y, con `incluirCerradas`, también las anuladas y las cobradas.
+ */
+export async function getFacturasCedibles(incluirCerradas = false): Promise<FacturaCedible[]> {
   const [facturas, clientes, cedidas] = await Promise.all([getFacturas(), getClientes(), getCesionesActivasPorFactura()]);
   const nombre = new Map(clientes.map(c => [c.id, c.name]));
-  return facturas
-    .filter(f => (f.estadoBruto === 'emitida' || f.estadoBruto === 'pendiente' || f.estadoBruto === 'cobrado_parcial') && f.balance > 0 && !cedidas[f.id])
-    .map(f => ({ id: f.id, noFactura: f.noFactura, cliente: nombre.get(f.custId) ?? f.custId, fechaEmision: f.fechaEmision ?? '', total: r2(f.total), saldo: r2(f.balance) }))
-    .sort((a, b) => b.fechaEmision.localeCompare(a.fechaEmision));
+  const out: FacturaCedible[] = [];
+  for (const f of facturas) {
+    if (cedidas[f.id]) continue;
+    const situacion = situacionCedible(f.estadoBruto, f.balance);
+    if (!situacion || (situacion !== 'activa' && !incluirCerradas)) continue;
+    const total = r2(f.total);
+    if (!(total > 0)) continue;
+    out.push({
+      id: f.id, noFactura: f.noFactura, cliente: nombre.get(f.custId) ?? f.custId, fechaEmision: f.fechaEmision ?? '',
+      total, saldo: r2(f.balance), situacion, tope: situacion === 'activa' ? r2(f.balance) : total,
+    });
+  }
+  return out.sort((a, b) => b.fechaEmision.localeCompare(a.fechaEmision));
 }
 
 export type Resultado = { ok: true; mensaje: string } | { ok: false; error: string };
@@ -143,17 +176,25 @@ export async function cederFacturas(args: {
       vistos.add(it.facturaId);
       const f = porId.get(it.facturaId);
       if (!f) return { ok: false, error: `Factura ${it.facturaId} no encontrada.` };
-      if (f.estadoBruto === 'anulado' || f.estadoBruto === 'refacturado' || f.estadoBruto === 'cobrado') return { ok: false, error: `La factura ${f.noFactura} no está activa con saldo (${f.estadoBruto}).` };
-      if (!(f.balance > 0)) return { ok: false, error: `La factura ${f.noFactura} no tiene saldo por cobrar.` };
+      const situacion = situacionCedible(f.estadoBruto, f.balance);
+      if (!situacion) return { ok: false, error: `La factura ${f.noFactura} no tiene saldo por cobrar (${f.estadoBruto}).` };
       const ya = cedidas[f.id];
       if (ya) return { ok: false, error: `La factura ${f.noFactura} ya está cedida a ${ya.financiador} (Q${ya.montoCedido.toFixed(2)}). Liberala antes de volver a cederla.` };
-      const monto = r2(it.montoCedido ?? f.balance);
+      // Activa: hasta su saldo por cobrar. Anulada o cobrada: se vincula al factoraje, hasta su total.
+      const tope = situacion === 'activa' ? r2(f.balance) : r2(f.total);
+      const monto = r2(it.montoCedido ?? tope);
       if (!(monto > 0)) return { ok: false, error: `Monto a ceder inválido para ${f.noFactura}.` };
-      if (monto > r2(f.balance) + 0.01) return { ok: false, error: `No se puede ceder Q${monto.toFixed(2)} de la factura ${f.noFactura}: su saldo por cobrar es Q${r2(f.balance).toFixed(2)} (total − cobros − notas de crédito).` };
+      if (monto > tope + 0.01) {
+        return { ok: false, error: situacion === 'activa'
+          ? `No se puede ceder Q${monto.toFixed(2)} de la factura ${f.noFactura}: su saldo por cobrar es Q${tope.toFixed(2)} (total − cobros − notas de crédito).`
+          : `No se puede vincular Q${monto.toFixed(2)} de la factura ${f.noFactura}: su total es Q${tope.toFixed(2)}.` };
+      }
+      const marca = situacion === 'anulada' ? 'Factura anulada: vinculada al factoraje' : situacion === 'cobrada' ? 'Factura ya cobrada: vinculada al factoraje' : '';
+      const nota = [marca, it.nota?.trim()].filter(Boolean).join(' · ') || null;
       filas.push({
         deuda_id: deudaUuid,
         factura_id: await uuidRequerido('facturas_clientes', f.id, 'cederFacturas.factura'),
-        monto_cedido: monto, nota: it.nota?.trim() || null, created_by: args.usuario, estado: 'Cedida',
+        monto_cedido: monto, nota, created_by: args.usuario, estado: 'Cedida',
       });
     }
     const { error } = await sb.from('factoraje_facturas').insert(filas);   // un solo INSERT = todo o nada
