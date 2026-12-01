@@ -18,11 +18,20 @@ import { ModalBase } from '@/components/conciliacion/modal-base';
 import type { Factoraje, FacturaCedible } from '@/lib/db/factoraje';
 import { cederFacturasAction, getFacturasCediblesAction } from '@/app/(app)/factoraje/actions';
 
+/** Deja solo dígitos y UN punto decimal, con hasta 2 decimales («11634.96»). */
+function limpiarMonto(txt: string): string {
+  const t = txt.replace(/,/g, '').replace(/[^\d.]/g, '');
+  const [ent, ...resto] = t.split('.');
+  return resto.length ? `${ent}.${resto.join('').slice(0, 2)}` : ent;
+}
+const aMonto = (txt: string) => Math.round((Number(txt) || 0) * 100) / 100;
+
 const fmtFecha = (f: string) => (f ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : '—');
 
 export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje: Factoraje; onClose: () => void; onListo: () => void }) {
   const [facturas, setFacturas] = useState<FacturaCedible[] | null>(null);
-  const [sel, setSel] = useState<Map<string, number>>(new Map());   // facturaId → monto a ceder
+  // facturaId → monto a ceder TAL COMO SE ESCRIBE (texto): convertirlo a número en cada tecla se come el punto decimal
+  const [sel, setSel] = useState<Map<string, string>>(new Map());
   const [busq, setBusq] = useState('');
   const [nota, setNota] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,16 +55,18 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
     const q = busq.trim().toLowerCase();
     return (facturas ?? []).filter(f => !q || f.noFactura.toLowerCase().includes(q) || f.cliente.toLowerCase().includes(q));
   }, [facturas, busq]);
-  const total = [...sel.values()].reduce((s, m) => s + m, 0);
+  const total = [...sel.values()].reduce((s, m) => s + aMonto(m), 0);
+  const porId = useMemo(() => new Map((facturas ?? []).map(f => [f.id, f])), [facturas]);
+  const excedidos = [...sel].filter(([id, m]) => { const f = porId.get(id); return !f || !(aMonto(m) > 0) || aMonto(m) > f.tope + 0.005; }).length;
 
-  const toggle = (f: FacturaCedible) => setSel(prev => { const n = new Map(prev); if (n.has(f.id)) n.delete(f.id); else n.set(f.id, f.tope); return n; });
+  const toggle = (f: FacturaCedible) => setSel(prev => { const n = new Map(prev); if (n.has(f.id)) n.delete(f.id); else n.set(f.id, f.tope.toFixed(2)); return n; });
 
   const ceder = async () => {
     setBusy(true);
     try {
       const r = await cederFacturasAction({
         factorajeId: factoraje.id,
-        items: [...sel].map(([facturaId, montoCedido]) => ({ facturaId, montoCedido, nota: nota.trim() || undefined })),
+        items: [...sel].map(([facturaId, monto]) => ({ facturaId, montoCedido: aMonto(monto), nota: nota.trim() || undefined })),
       });
       if (r.ok) { toast.success(r.mensaje); onListo(); } else toast.error(r.error);
     } finally { setBusy(false); }
@@ -66,7 +77,7 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
       pie={<>
         <span style={{ marginRight: 'auto', fontSize: 12.5 }}>{sel.size} factura(s) · <strong className="num">{Q(total)}</strong></span>
         <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancelar</button>
-        <button className="btn btn-primary" onClick={ceder} disabled={busy || sel.size === 0}>{busy ? 'Cediendo…' : `Ceder ${sel.size || ''}`}</button>
+        <button className="btn btn-primary" onClick={ceder} disabled={busy || sel.size === 0 || excedidos > 0} title={excedidos ? 'Revisá los montos: cada uno debe ser mayor que 0 y no pasar el tope de su factura' : undefined}>{busy ? 'Cediendo…' : `Ceder ${sel.size || ''}`}</button>
       </>}>
       <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
         <input className="input" placeholder="Buscar por número o cliente…" value={busq} onChange={e => setBusq(e.target.value)} style={{ flex: 1 }} />
@@ -104,9 +115,11 @@ export function ModalCederFacturas({ factoraje, onClose, onListo }: { factoraje:
                   <td className="num">{f.situacion === 'activa' ? Q(f.saldo) : <span title="Total de la factura">{Q(f.total)}</span>}</td>
                   <td>
                     {marcada && (
-                      <input className="input num" style={{ width: 120, padding: '3px 6px', fontSize: 12 }} inputMode="decimal"
-                        value={sel.get(f.id)} max={f.tope}
-                        onChange={e => { const v = Math.min(Number(e.target.value.replace(/[^\d.]/g, '')) || 0, f.tope); setSel(prev => new Map(prev).set(f.id, v)); }} />
+                      <input className="input num" inputMode="decimal"
+                        value={sel.get(f.id) ?? ''}
+                        style={{ width: 120, padding: '3px 6px', fontSize: 12, borderColor: aMonto(sel.get(f.id) ?? '') > f.tope + 0.005 ? 'var(--wine)' : undefined }}
+                        onChange={e => { const v = limpiarMonto(e.target.value); setSel(prev => new Map(prev).set(f.id, v)); }}
+                        onBlur={() => setSel(prev => { const m = aMonto(prev.get(f.id) ?? ''); return new Map(prev).set(f.id, Math.min(m, f.tope).toFixed(2)); })} />
                     )}
                   </td>
                 </tr>
