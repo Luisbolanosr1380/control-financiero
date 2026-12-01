@@ -91,6 +91,7 @@ export function MapaPreciosClient({ datos, filtros }: Props) {
           <div className="page-subtitle">Cuánto vale cada cliente <strong>a su tarifa</strong> frente a la <strong>mediana del mercado</strong> (lo que cobran los demás por el mismo servicio y categoría), en qué cuadrante queda y cuánta brecha deja. Pruebas que cobran con tarifa resuelta, ingresadas del {etiquetaFecha(filtros.desde)} al {etiquetaFecha(filtros.hasta)}. Montos <strong>sin IVA</strong>. Solo admin.</div>
         </div>
         <div className="page-actions">
+          <Link href="/meta" className="btn btn-primary" data-accion="simular-meta" title="Meta del mes y escenarios para alcanzarla: simular no cambia tarifas"><I.TrendUp size={13} /> Simular meta</Link>
           <button className="btn btn-secondary" onClick={exportar} disabled={!datos || !tabla.length} data-accion="exportar-csv"><I.Download size={13} /> Exportar CSV</button>
         </div>
       </div>

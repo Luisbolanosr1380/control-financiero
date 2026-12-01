@@ -157,6 +157,8 @@ function archivosUseServer(dir: string): string[] {
     ['presupuesto', 'Editar y aprobar presupuesto', true, true, false, false],
     ['reabrir_presupuesto', 'Reabrir presupuesto aprobado', true, false, false, false],
     ['ver_mapa_precios', 'Mapa de precios (027, solo admin)', true, false, false, false],
+    ['ver_meta', 'Meta y escenarios (038): ver', true, true, false, false],
+    ['gestionar_meta', 'Meta y escenarios (038): guardar meta y plan', true, true, false, false],
     ['gestionar_usuarios', 'Gestionar usuarios', true, false, false, false],
     ['configurar_empresa', 'Configurar empresa', true, false, false, false],
     ['ver_cobranza', 'Centro de Cobros (033): ver bandeja y ficha', true, true, false, false],

@@ -8,6 +8,8 @@ import { getKPIsNotasCredito } from '@/lib/db/notas-credito';
 import { getEvolucion12m, construirAlertasVivas } from '@/lib/db/dashboard-live';
 import { empresaConfig } from '@/lib/config/empresa';
 import { getSesion } from '@/lib/auth/guard';
+import { puede } from '@/lib/auth/roles';
+import { getTarjetaMeta } from '@/lib/db/meta';
 import { DashboardClient } from '@/components/dashboard/dashboard-client';
 
 // Saludo real por hora/fecha de Guatemala (UTC-6 fija) — antes era un
@@ -33,7 +35,7 @@ export default async function DashboardPage() {
 
   const [facturas, clientes] = await Promise.all([getFacturas(), getClientes()]);
 
-  const [kpis, lineStats, aging, topDeudores, analisis, deudasKpis, pendientesKpis, ncsKpis, evolucion] = await Promise.all([
+  const [kpis, lineStats, aging, topDeudores, analisis, deudasKpis, pendientesKpis, ncsKpis, evolucion, tarjetaMeta] = await Promise.all([
     getDashboardKPIs(facturas),
     getLineStats(facturas),
     getAging(facturas),
@@ -43,6 +45,7 @@ export default async function DashboardPage() {
     getKPIsPagosPendientes(),   // F-038.4
     getKPIsNotasCredito(),      // F-045
     getEvolucion12m(facturas),  // FIX-DASHBOARD-ANALITICA-HIT: antes mock MONTHLY
+    puede(rol, 'ver_meta') ? getTarjetaMeta() : Promise.resolve(null),   // META Y ESCENARIOS (038): solo admin y contador; null si no hay meta guardada
   ]);
 
   // F-045: alerta NCs pendientes solo a admin (es el único que las aprueba).
@@ -92,6 +95,7 @@ export default async function DashboardPage() {
       evolucion={evolucion}
       alertas={alertas}
       saludo={saludoGuatemala(empresaConfig().dueno)}
+      tarjetaMeta={tarjetaMeta}
     />
   );
 }
