@@ -289,7 +289,7 @@ function archivosUseServer(dir: string): string[] {
     const ESPERA: Record<string, { golden: string | null; hit: string | null }> = {
       'luis@goldentalent.org':              { golden: 'admin',    hit: 'admin' },
       'rcontreras@goldentalent.org':        { golden: 'admin',    hit: null },   // admin solo en Golden: no necesita acceso a HIT (CFO, 23-nov-2026)
-      'alejandra.dieguez@goldentalent.org': { golden: 'contador', hit: null },
+      'alejandra.dieguez@goldentalent.org': { golden: 'admin',    hit: null },   // admin solo en Golden, igual que rcontreras (CFO, 30-nov-2026)
     };
     const { data } = await c.users.getUserList({ limit: 200 });
     for (const u of data) {
