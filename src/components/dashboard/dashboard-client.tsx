@@ -13,6 +13,8 @@ import type { AnalisisCliente, ClienteClasificacion, Tendencia } from '@/lib/db/
 import type { KPIsPagosPendientes } from '@/lib/db/planillas';
 
 interface Props {
+  /** META Y ESCENARIOS (038): avance de la meta del mes (null = sin meta guardada o rol sin acceso). */
+  tarjetaMeta?: { meta: number; facturado: number; avance: number; faltan: number } | null;
   kpis: DashboardKPIs;
   lineStats: LineStatsCC[];
   aging: AgingEntry[];
@@ -50,7 +52,7 @@ function TendenciaIcon({ t }: { t: Tendencia }) {
   return <span style={{ display: 'inline-block', width: 9, height: 2, background: 'var(--ink-4)', borderRadius: 1 }} />;
 }
 
-export function DashboardClient({ kpis, lineStats, aging, topDeudores, clientesRiesgo, alertaDeudasVencidas, pendientesKpis, esOperativo, alertaNCsPendientes, evolucion, alertas, saludo }: Props) {
+export function DashboardClient({ kpis, lineStats, aging, topDeudores, clientesRiesgo, alertaDeudasVencidas, pendientesKpis, esOperativo, alertaNCsPendientes, evolucion, alertas, saludo, tarjetaMeta }: Props) {
   const router = useRouter();
 
   const agingTotal = aging.reduce((s, b) => s + b.amount, 0);
@@ -147,6 +149,18 @@ export function DashboardClient({ kpis, lineStats, aging, topDeudores, clientesR
           </div>
         </div>
       </div>
+
+      {/* META Y ESCENARIOS (038): «Meta del mes: 62 % · faltan Q133k» (solo admin y contador, y solo si hay meta guardada) */}
+      {tarjetaMeta && (
+        <button type="button" onClick={() => router.push('/meta')} className="card" data-tarjeta="meta-del-mes" title="Abrir Meta y escenarios"
+          style={{ display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer', padding: '12px 16px', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'baseline', marginBottom: 6 }}>
+            <span style={{ fontSize: 14 }}><strong>Meta del mes: {Math.round(tarjetaMeta.avance * 100)} %</strong> · {tarjetaMeta.faltan > 0 ? `faltan ${Q(Math.round(tarjetaMeta.faltan))}` : 'meta cubierta'}</span>
+            <span style={{ fontSize: 12, color: 'var(--ink-4)' }}>{Q(Math.round(tarjetaMeta.facturado))} de {Q(Math.round(tarjetaMeta.meta))} sin IVA · ver escenarios →</span>
+          </div>
+          <div style={{ height: 8, borderRadius: 4, background: 'var(--bg-2)', overflow: 'hidden' }}><div style={{ width: `${Math.min(tarjetaMeta.avance, 1) * 100}%`, height: '100%', background: tarjetaMeta.avance >= 1 ? 'var(--olive)' : 'var(--accent)' }} /></div>
+        </button>
+      )}
 
       {/* KPIs */}
       <div className="kpi-grid" style={{ marginBottom: 6 }}>

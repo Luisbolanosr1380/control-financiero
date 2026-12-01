@@ -60,6 +60,7 @@ function buildNav(opts: { facturasVencidasCount?: number; deudasVencidasCount?: 
       { href: '/tarifario',    label: 'Tarifario',    icon: 'Coins' },   // TARIFARIO (014)
       { href: '/paquetes',     label: 'Paquetes prepagados', icon: 'Coins' },   // PAQUETES PREPAGADOS (034)
       { href: '/por-facturar', label: 'Por facturar · Agenda', icon: 'Receipt' },   // FACTURACIÓN AGENDA (016)
+      ...(p('ver_meta') ? [{ href: '/meta', label: 'Meta y escenarios', icon: 'TrendUp' as IconName }] : []),   // META Y ESCENARIOS (038): admin y contador
     ]},
     { group: 'Gastos', items: [
       { href: '/gastos',       label: 'Gastos',         icon: 'Expense' },

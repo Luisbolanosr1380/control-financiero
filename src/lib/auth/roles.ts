@@ -68,6 +68,8 @@ export type Accion =
   | 'gestionar_cobranza'
   | 'configurar_cobranza'
   | 'ver_mapa_precios'
+  | 'ver_meta'
+  | 'gestionar_meta'
   | 'gestionar_paquetes'
   | 'gestionar_usuarios'
   | 'configurar_empresa';
@@ -106,6 +108,8 @@ export const MATRIZ: Record<Accion, readonly Rol[]> = {
   gestionar_cobranza: COBRANZA,    // registrar gestiones y promesas, contactos y condiciones de cobro, marcar «dice que ya pagó», adjuntar, enviar recordatorios y estado de cuenta (035)
   configurar_cobranza: CONTROL,    // CENTRO DE COBROS PR 2 (035): editar plantillas de correo y reglas de los recordatorios (cobranza no: separación de funciones)
   ver_mapa_precios:   SOLO_ADMIN,  // MAPA DE PRECIOS (027): precio e índice de cada cliente contra el mercado; solo el dueño
+  ver_meta:           CONTROL,     // META Y ESCENARIOS (038): meta del mes, base, ritmo diario, palancas y escenarios (admin y contador)
+  gestionar_meta:     CONTROL,     // guardar la meta del mes y el «Plan del mes»
   gestionar_paquetes: CONTROL,     // PAQUETES PREPAGADOS (034): crear, editar y cerrar paquetes, confirmar la aplicación retroactiva (ver: todos)
   gestionar_usuarios: SOLO_ADMIN,
   configurar_empresa: SOLO_ADMIN,
@@ -138,6 +142,8 @@ export const ACCION_LABEL: Record<Accion, string> = {
   gestionar_cobranza: 'registrar gestiones de cobro',
   configurar_cobranza: 'editar plantillas y reglas de cobranza',
   ver_mapa_precios:   'ver el mapa de precios',
+  ver_meta:           'ver la meta del mes y sus escenarios',
+  gestionar_meta:     'guardar la meta y el plan del mes',
   gestionar_usuarios: 'gestionar usuarios',
   configurar_empresa: 'configurar la empresa',
   gestionar_paquetes: 'crear y cerrar paquetes prepagados',
