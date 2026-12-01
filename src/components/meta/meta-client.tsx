@@ -18,6 +18,7 @@ import { I } from '@/components/common/icons';
 import { HelpButton } from '@/components/ayuda/help-button';
 import { Q } from '@/lib/utils';
 import type { EstadoMeta } from '@/lib/db/meta';
+import type { EstadoAnalisis } from '@/lib/db/meta-analisis';
 import { etiquetaDia, etiquetaMes, etiquetaMesLarga, mesValido } from '@/lib/meta/calendario';
 import { DIAS_GRAFICA, ETIQUETA_LINEA, LINEAS, type DatosMeta, type Linea } from '@/lib/meta/datos';
 import {
@@ -25,10 +26,14 @@ import {
   type AccionPlan, type Escenario, type EscenarioId, type Esfuerzo, type ModoRitmo, type Nivel3, type Niveles, type PalancaId, type PlanMes, type ResultadoPalanca, type Supuestos, type Tamano, type Valor,
 } from '@/lib/meta/escenarios';
 import { guardarMetaAction, guardarPlanAction, marcarAccionAction } from '@/app/(app)/meta/actions';
+import { ResumenEjecutivo } from './resumen-ejecutivo';
 
 interface Props {
   datos: DatosMeta | null;
   estado: EstadoMeta;
+  /** El resumen ejecutivo con IA guardado del mes (039). */
+  analisis: EstadoAnalisis;
+  puedeGenerarAnalisis: boolean;
   mes: string;
   metaSimulada: number | null;
   puedeGuardar: boolean;
@@ -69,7 +74,7 @@ function Plegable({ titulo, n, children, abierto = false, id }: { titulo: string
   );
 }
 
-export function MetaClient({ datos, estado, mes, metaSimulada, puedeGuardar, verMapaPrecios, puedeFacturar, verCobranza }: Props) {
+export function MetaClient({ datos, estado, analisis, puedeGenerarAnalisis, mes, metaSimulada, puedeGuardar, verMapaPrecios, puedeFacturar, verCobranza }: Props) {
   const router = useRouter();
   const [pendiente, iniciar] = useTransition();
   const metaInicial = estado.meta?.monto ?? metaSimulada ?? 0;
@@ -110,6 +115,18 @@ export function MetaClient({ datos, estado, mes, metaSimulada, puedeGuardar, ver
     const r = await marcarAccionAction(a.id!, hecha);
     if (r.ok) { toast.success(r.mensaje); router.refresh(); } else toast.error(r.error);
   });
+  // Resumen ejecutivo (039): los números de hoy con la meta del análisis guardado, para avisar si quedó viejo.
+  const actualAnalisis = useMemo(() => {
+    if (!datos || !analisis.vigente) return null;
+    const b = calcularBase(datos, analisis.vigente.metaSinIva, supuestosPorDefecto());
+    return { facturado: b.facturado, brecha: b.brecha };
+  }, [datos, analisis.vigente]);
+  const respaldo = hayMeta && ritmo && armados[0] ? `${ritmo.veredicto} ${armados[0].resumen}` : null;
+  const usarEstrategia = (niveles: Niveles, nombre: string) => {
+    setPropio(niveles); setActivo('propio');
+    toast.success(`«${nombre}» cargada en el escenario propio: ajustá las palancas y guardala como Plan del mes.`);
+    requestAnimationFrame(() => document.querySelector('[data-seccion="escenarios"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
   const copiarAPropio = (e: Escenario) => { setPropio(JSON.parse(JSON.stringify(e.niveles)) as Niveles); setActivo('propio'); };
   const mover = (cambio: Partial<Niveles>) => setPropio(p => ({ ...p, ...cambio }));
   const editable = esc?.id === 'propio';
@@ -157,6 +174,9 @@ export function MetaClient({ datos, estado, mes, metaSimulada, puedeGuardar, ver
           </div>
         )}
       </div>
+
+      {/* Resumen ejecutivo con IA (039): muestra lo guardado; entrar a la página nunca llama a la IA */}
+      {datos && <ResumenEjecutivo mes={mes} meta={meta} estado={analisis} puedeGenerar={puedeGenerarAnalisis} actual={actualAnalisis} respaldo={respaldo} nivelesCero={nivelesCero()} onUsar={usarEstrategia} />}
 
       {datos && base && ritmo && (
         <>
