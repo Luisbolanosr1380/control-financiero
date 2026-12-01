@@ -64,7 +64,7 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
   };
 
   const cambiar = (c: Cesion, estado: Exclude<EstadoCesion, 'Cedida'>) => {
-    const txt = { Liberada: 'Liberar (vuelve a estar disponible para ceder)', Recomprada: 'Marcar como recomprada al financiador', Pagada: 'Marcar como pagada (el cliente pagó al financiador)' }[estado];
+    const txt = { Liberada: 'Liberar (vuelve a estar disponible para ceder)', Recomprada: 'Marcar como recomprada (le pagamos al banco y la factura vuelve a ser nuestra)', Pagada: 'Marcar como pagada (el cliente pagó al banco o el banco ya hizo el débito)' }[estado];
     const nota = window.prompt(`${txt} — factura ${c.noFactura} (${Q(c.montoCedido)}).\nNota (opcional):`);
     if (nota === null) return;
     correr(c.id, () => cambiarEstadoCesionAction({ cesionId: c.id, estado, nota }));
@@ -166,6 +166,14 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
                 <span>{fact.numCedidas} factura(s) cedida(s) · {Q(fact.totalCedidoActivo)} · {fact.conRecurso ? 'Con recurso: si el cliente no paga, respondemos nosotros.' : 'Sin recurso: el riesgo de no pago lo asume el financiador.'}</span>
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={verHistorial} onChange={e => setVerHistorial(e.target.checked)} /> ver historial</label>
               </div>
+              {fact.cesiones.some(c => c.estado === 'Cedida') && (
+                <div style={{ margin: '0 14px 10px', padding: '8px 12px', border: '1px solid var(--line-3)', borderRadius: 6, fontSize: 11.5, color: 'var(--ink-3)', lineHeight: 1.55 }}>
+                  <strong style={{ color: 'var(--ink-2)' }}>Cómo cerrar una factura cedida.</strong> Las tres la sacan del factoraje y quedan en el historial.
+                  <div><strong>Pagada:</strong> el factoraje de esa factura se terminó de pagar (el cliente le pagó al banco, o el banco ya hizo el débito pactado).</div>
+                  <div><strong>Recomprar:</strong> nosotros le pagamos al banco antes del vencimiento, o porque el cliente no pagó, y la factura vuelve a ser nuestra.</div>
+                  <div><strong>Liberar:</strong> se deshace la cesión sin pago de por medio (se cedió por error o el banco soltó la garantía). La factura queda disponible para cederla otra vez.</div>
+                </div>
+              )}
               <table className="table">
                 <thead><tr><th>Factura</th><th>Cliente</th><th style={{ width: 95 }}>Cedida el</th><th className="num" style={{ width: 120 }}>Monto cedido</th><th style={{ width: 100 }}>Estado</th><th style={{ width: 230 }}></th></tr></thead>
                 <tbody>
@@ -180,9 +188,9 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
                       <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                         {c.estado === 'Cedida' && (puedeGestionar ? (
                           <>
-                            <button className="btn btn-ghost" style={{ fontSize: 11.5 }} disabled={busy === c.id} onClick={() => cambiar(c, 'Pagada')}>Pagada</button>
-                            <button className="btn btn-ghost" style={{ fontSize: 11.5 }} disabled={busy === c.id} onClick={() => cambiar(c, 'Recomprada')}>Recomprar</button>
-                            <button className="btn btn-ghost" style={{ fontSize: 11.5, color: 'var(--wine)' }} disabled={busy === c.id} onClick={() => cambiar(c, 'Liberada')}>Liberar</button>
+                            <button className="btn btn-ghost" style={{ fontSize: 11.5 }} disabled={busy === c.id} title="El factoraje de esta factura se terminó de pagar (el cliente pagó al banco o el banco ya debitó)" onClick={() => cambiar(c, 'Pagada')}>Pagada</button>
+                            <button className="btn btn-ghost" style={{ fontSize: 11.5 }} disabled={busy === c.id} title="Le pagamos al banco antes del vencimiento o porque el cliente no pagó; la factura vuelve a ser nuestra" onClick={() => cambiar(c, 'Recomprada')}>Recomprar</button>
+                            <button className="btn btn-ghost" style={{ fontSize: 11.5, color: 'var(--wine)' }} disabled={busy === c.id} title="Se deshace la cesión sin pago (error o el banco soltó la garantía); la factura queda disponible para cederla otra vez" onClick={() => cambiar(c, 'Liberada')}>Liberar</button>
                           </>
                         ) : <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>🔒 Contador/Admin</span>)}
                       </td>
