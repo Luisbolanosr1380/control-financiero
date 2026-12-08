@@ -143,7 +143,7 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
                         {d.acreedorCorto || d.acreedorNombre}
                       </div>
                     </td>
-                    <td><span className="badge badge-outline" style={{ fontSize: 10.5 }}>{d.tipoDocumento || '—'}</span></td>
+                    <td style={{ overflow: 'hidden' }}><span className="badge badge-outline" style={BADGE_CORTO} title={d.tipoDocumento}>{d.tipoDocumento || '—'}</span></td>
                     <td className="num cell-strong">{Q(d.saldoPendiente)}</td>
                     <td className="num cell-mute">{Q(d.montoOriginal)}</td>
                     <td className="num cell-mute">{d.pctAvance > 0 ? `${Math.round(d.pctAvance)}%` : '—'}</td>
@@ -151,7 +151,7 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
                     <td className="num" style={{ color: morColor, fontWeight: d.diasEnMora > 0 ? 600 : 400 }}>
                       {d.diasEnMora > 0 ? `+${d.diasEnMora} d` : d.diasAVencer >= 0 ? `${d.diasAVencer} d` : '—'}
                     </td>
-                    <td style={{ fontSize: 12 }}>{d.semaforoVencimiento || '—'}</td>
+                    <td style={{ fontSize: 12, paddingLeft: 14, whiteSpace: 'normal', lineHeight: 1.3 }}>{d.semaforoVencimiento || '—'}</td>
                   </tr>
                 );
   };
@@ -422,13 +422,13 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
             <thead>
               <tr>
                 <th>{agrupar ? 'Acreedor' : 'Deuda'}</th>
-                <th style={{ width: 130 }}>Tipo</th>
+                <th style={{ width: 150 }}>Tipo</th>
                 <th className="num" style={{ width: 120 }}>Saldo</th>
                 <th className="num" style={{ width: 120 }}>{agrupar ? 'Cuota' : 'Monto original'}</th>
                 <th className="num" style={{ width: 90 }}>{agrupar ? 'Registros' : 'Avance'}</th>
                 <th className="num" style={{ width: 110 }}>{agrupar ? 'Próximo pago' : 'Vencimiento'}</th>
-                <th className="num" style={{ width: agrupar ? 130 : 100 }}>{agrupar ? 'Atraso' : 'Mora'}</th>
-                <th style={{ width: 120 }}>Semáforo</th>
+                <th className="num" style={{ width: agrupar ? 150 : 100 }}>{agrupar ? 'Atraso' : 'Mora'}</th>
+                <th style={{ width: 130, paddingLeft: 14 }}>Semáforo</th>
               </tr>
             </thead>
             <tbody>
@@ -464,16 +464,16 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
                           )}
                         </div>
                       </td>
-                      <td><span className="badge badge-outline" style={{ fontSize: 10.5 }}>{g.tipos.length === 1 ? g.tipos[0] : `${g.tipos.length} tipos`}</span></td>
+                      <td style={{ overflow: 'hidden' }}><span className="badge badge-outline" style={BADGE_CORTO} title={g.tipos.join(' · ')}>{g.tipos.length === 1 ? g.tipos[0] : `${g.tipos.length} tipos`}</span></td>
                       <td className="num cell-strong">{Q(g.saldo)}</td>
                       <td className="num cell-mute" title="Monto de la próxima cuota o documento">{g.cuota !== null ? `${Q(g.cuota)} c/u` : '—'}</td>
                       <td className="num cell-mute">{g.filas.length}</td>
                       <td className="num cell-mute" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }} title="Próximo vencimiento">{g.proximaFecha ? formatVenc(g.proximaFecha) : 'sin fecha'}</td>
-                      <td className="num" style={{ color: g.vencidas ? 'var(--wine)' : 'var(--ink-3)', fontWeight: g.vencidas ? 600 : 400 }}>
+                      <td className="num" style={{ color: g.vencidas ? 'var(--wine)' : 'var(--ink-3)', fontWeight: g.vencidas ? 600 : 400, whiteSpace: 'normal', lineHeight: 1.3, fontSize: 12 }}>
                         {g.vencidas ? `Atrasado ${g.vencidas} ${g.vencidas === 1 ? 'cuota' : 'cuotas'}` : '—'}
                         {g.vencidas > 0 && <div style={{ fontSize: 10.5, fontWeight: 400 }}>la más vieja, +{g.moraMax} d</div>}
                       </td>
-                      <td style={{ fontSize: 12 }}>{g.vencidas ? 'Atrasado' : g.proximaFecha ? 'Al día' : 'Sin fecha de pago'}</td>
+                      <td style={{ fontSize: 12, paddingLeft: 14, whiteSpace: 'normal', lineHeight: 1.3 }}>{g.vencidas ? 'Atrasado' : g.proximaFecha ? 'Al día' : 'Sin fecha de pago'}</td>
                     </tr>
                     {abierto && g.filas.map(d => filaDeuda(d, true))}
                   </Fragment>
@@ -486,6 +486,11 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
     </div>
   );
 }
+
+/** Badge de tipo que no se sale de su columna: corta con «…» y el nombre completo va en el title. */
+const BADGE_CORTO: React.CSSProperties = {
+  fontSize: 10.5, display: 'inline-block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'middle',
+};
 
 const inputStyle: React.CSSProperties = {
   fontSize: 12, padding: '5px 8px', borderRadius: 4,
