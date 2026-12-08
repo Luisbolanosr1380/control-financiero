@@ -141,7 +141,13 @@ async function obtenerMontoQuincenaReferencia(): Promise<number> {
       getPeriodos({ estado: 'todos' }),
       getEmpleados({ status: 'todos' }),
     ]);
-    if (periodos.length === 0) return 0;
+    // 8-dic-2026: sin planillas cargadas (se borraron las viejas para empezar de cero) la proyección quedaba en 0 y el
+    // flujo no mostraba la nómina. Respaldo: la quincena = mitad del salario mensual de los empleados Golden activos
+    // (+ sus honorarios por factura). Es un estimado bruto; en cuanto haya una planilla con líneas Golden, manda esa.
+    const respaldo = () => Math.round(empleados
+      .filter(e => e.status === 'ACTIVO' && esGolden(e.empresaEmpleadora ?? EMPRESA_EMPLEADORA_DEFAULT))
+      .reduce((t, e) => t + (e.salarioMensual || 0) + (e.honorariosFactura || 0), 0) / 2 * 100) / 100;
+    if (periodos.length === 0) return respaldo();
 
     // F-051.7: mapa empleadoId → empresa (vacío == Golden por convención).
     const empresaPorEmpleado = new Map(empleados.map(e => [e.id, e.empresaEmpleadora]));
@@ -160,7 +166,7 @@ async function obtenerMontoQuincenaReferencia(): Promise<number> {
         .reduce((s, l) => s + l.netoPagar, 0);
       if (totalGolden > 0) return totalGolden;
     }
-    return 0;
+    return respaldo();
   } catch (err) {
     console.warn('F-051 obtenerMontoQuincenaReferencia falló:', err instanceof Error ? err.message : err);
     return 0;
