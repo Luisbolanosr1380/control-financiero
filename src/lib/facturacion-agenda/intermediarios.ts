@@ -118,7 +118,7 @@ export interface ClientePagador { id: string; name: string; nit: string; razonSo
 
 /**
  * Índice nombre → cliente para sugerir quién paga: la razón social y el nombre de la empresa, sin tildes, sin puntuación
- * y sin la forma societaria («Viglass, Sociedad Anónima,» = «VIGLASS, S.A.»). Un nombre que comparten dos clientes
+ * y sin la forma societaria («Empresa, Sociedad Anónima,» = «EMPRESA, S.A.»). Un nombre que comparten dos clientes
  * distintos no sugiere nada (lo elige una persona). Los clientes sin NIT no entran: el tarifario va por NIT.
  */
 export function indicePagadores<T extends ClientePagador>(clientes: readonly T[]): Map<string, T | null> {

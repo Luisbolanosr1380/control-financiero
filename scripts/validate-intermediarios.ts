@@ -111,7 +111,7 @@ const T = (id: string, nit: string, tipo: string, cat: string, ter: string, mont
 
   /* ───────────── B. Puro ───────────── */
   console.log('\nB. Puro');
-  const NIT_RINNAI = '50000011', NIT_KAVE = '50000022', NIT_CIBUS = '103360808', NIT_GTL = '50000033';
+  const NIT_RINNAI = '50000011', NIT_KAVE = '50000022', NIT_CIBUS = '50000099', NIT_GTL = '50000033';
   const tarifas = [T('t1', NIT_RINNAI, 'SOCIOECONOMICO EMPRESARIAL', 'UNICA', 'METROPOLITANA', 600), T('t2', NIT_RINNAI, 'SOCIOECONOMICO EMPRESARIAL', 'UNICA', 'DEPARTAMENTAL', 700), T('t3', NIT_CIBUS, 'SOCIOECONOMICO EMPRESARIAL', 'UNICA', 'METROPOLITANA', 500), T('t4', NIT_GTL, 'SOCIOECONOMICO EMPRESARIAL', 'UNICA', 'METROPOLITANA', 550)];
   const ctx0: ContextoPrecio = { tarifas, nitPorEmpresa: new Map([['emp-wgtl', NIT_GTL]]), pagadorPorExpediente: new Set(['emp-apolo']), pagadorDeExpediente: new Map(), pagadorAlias: new Map() };
   const ap1 = exp('AP-1', 'emp-apolo', 'GRUPO APOLO', 'RINNAI GUATEMALA');
@@ -217,8 +217,8 @@ const T = (id: string, nit: string, tipo: string, cat: string, ter: string, mont
     const todos = async () => (await q<{ raw: ExpedienteAgenda }>(`select raw from facturacion_expediente order by id_externo`)).map(r => r.raw);
 
     const E = [
-      exp('AP-1', 'emp-apolo', 'GRUPO APOLO', 'RINNAI GUATEMALA'), exp('AP-2', 'emp-apolo', 'GRUPO APOLO', 'KAVE HOME'), exp('AP-3', 'emp-apolo', 'GRUPO APOLO', 'Viglass, Sociedad Anónima,'),
-      exp('CI-1', 'emp-cibus', 'CIBUS', 'RINNAI GUATEMALA, S.A.'), exp('CI-2', 'emp-cibus', 'CIBUS', 'ARTE EN PIEL, S.A.'),
+      exp('AP-1', 'emp-apolo', 'GRUPO APOLO', 'RINNAI GUATEMALA'), exp('AP-2', 'emp-apolo', 'GRUPO APOLO', 'KAVE HOME'), exp('AP-3', 'emp-apolo', 'GRUPO APOLO', 'Vidrios Modelo, Sociedad Anónima,'),
+      exp('CI-1', 'emp-cibus', 'CIBUS', 'RINNAI GUATEMALA, S.A.'), exp('CI-2', 'emp-cibus', 'CIBUS', 'CUEROS MODELO, S.A.'),
       exp('WG-1', 'emp-wgtl', 'WALMART/GTL', 'JUAN PEREZ'), exp('WX-1', 'emp-wguatex', 'WALMART/GUATEX', 'ANA LOPEZ'), exp('WX-2', 'emp-wjc', 'Walmart / Transportes JC', 'LUIS DIAZ'),
       exp('TT-1', 'emp-ttbac', 'TALENT TRACK AI / BAC', 'MARIA RUIZ'), exp('TT-2', 'emp-ttpha', 'TALENT TRACK AI /PHARMALAT', 'JOSE RUIZ'), exp('CO-1', 'emp-cod1', 'CODACA/HINO', 'PEDRO GIL'), exp('CO-2', 'emp-cod2', 'CODACA / ABESA', 'RAUL GIL'),
     ];
