@@ -5,6 +5,7 @@ import { formatearFecha } from '@/lib/utils/fechas';
 import { LINES } from '@/lib/mock-data';
 import { colorServicio } from '@/lib/db/lineas-negocio';
 import { AdjuntoViewer } from '@/components/facturas/adjunto-viewer';
+import { AdjuntarPdfButton } from '@/components/facturas/adjuntar-pdf-button';
 import { AnularFacturaButton } from '@/components/facturas/anular-factura-button';
 import { EditarFacturaButton } from '@/components/facturas/editar-factura-button';
 import { EmitirNCButton } from '@/components/facturas/emitir-nc-button';
@@ -352,10 +353,14 @@ export function FacturaDetalle({ factura: inv, clienteNombre, bancos, saldoPendi
           <div className="card-head"><div className="card-title">Documento adjunto</div></div>
           <div className="card-pad">
             {inv.adjuntoUrl ? (
-              <AdjuntoViewer url={inv.adjuntoUrl} nombre={inv.adjuntoNombre} />
+              <>
+                <AdjuntoViewer url={inv.adjuntoUrl} nombre={inv.adjuntoNombre} />
+                <div style={{ marginTop: 8 }}><AdjuntarPdfButton facturaId={inv.id} reemplazar /></div>
+              </>
             ) : (
-              <div style={{ fontSize: 12.5, color: 'var(--ink-4)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-4)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <I.Paperclip size={14} style={{ opacity: 0.5 }} /> Sin documento adjunto
+                <span style={{ marginLeft: 'auto' }}><AdjuntarPdfButton facturaId={inv.id} /></span>
               </div>
             )}
           </div>
