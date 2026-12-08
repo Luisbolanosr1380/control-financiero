@@ -32,6 +32,21 @@ const ESTADO_CLS: Record<EstadoCesion, string> = { Cedida: 'badge-warn', Liberad
 const fmtFecha = (f: string) => (f ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : '—');
 const pct = (x: number) => (x ? `${(x * 100).toFixed(2)}%` : '—');
 
+/** Hoy en Guatemala (UTC−6), como 'YYYY-MM-DD'. */
+const hoyGT = () => new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
+const diasEntre = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
+const pendiente = (f: Factoraje) => f.saldoPendiente > 0.005 && !/pagad|liquidad/i.test(f.estadoDeuda);
+
+/** Cuándo toca pagar, en palabras: «Atrasado 15 días», «Hoy», «Mañana», «En 6 días». */
+function cuandoToca(fecha: string, hoy: string): { txt: string; cls: string; atrasado: boolean } {
+  if (!fecha) return { txt: 'Sin fecha', cls: 'badge-mute', atrasado: false };
+  const d = diasEntre(hoy, fecha);
+  if (d < 0) return { txt: `Atrasado ${-d} día${d === -1 ? '' : 's'}`, cls: 'badge-wine', atrasado: true };
+  if (d === 0) return { txt: 'Hoy', cls: 'badge-warn', atrasado: false };
+  if (d === 1) return { txt: 'Mañana', cls: 'badge-warn', atrasado: false };
+  return { txt: `En ${d} días`, cls: d <= 7 ? 'badge-warn' : 'badge-outline', atrasado: false };
+}
+
 export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreedores, centros, asientoHabilitado }: Props) {
   const router = useRouter();
   const puede = usePuede();
@@ -47,7 +62,32 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
 
   const fact = factorajes.find(f => f.id === sel) ?? null;
   const financiadores = useMemo(() => [...new Set(factorajes.map(f => f.financiador))].sort(), [factorajes]);
-  const lista = factorajes.filter(f => !filtroFin || f.financiador === filtroFin);
+  const hoy = hoyGT();
+  // Orden de pago: primero lo que falta pagar, de la fecha más próxima (o atrasada) a la más lejana;
+  // lo ya pagado va al final.
+  const ordenados = useMemo(() => [...factorajes].sort((a, b) => {
+    const pa = pendiente(a), pb = pendiente(b);
+    if (pa !== pb) return pa ? -1 : 1;
+    return (a.fechaVencimiento || '9999').localeCompare(b.fechaVencimiento || '9999');
+  }), [factorajes]);
+  const lista = ordenados.filter(f => !filtroFin || f.financiador === filtroFin);
+  const turno = useMemo(() => {
+    const m = new Map<string, number>();
+    ordenados.filter(pendiente).forEach((f, i) => m.set(f.id, i + 1));
+    return m;
+  }, [ordenados]);
+  const pagos = useMemo(() => {
+    const pend = factorajes.filter(pendiente);
+    const atrasados = pend.filter(f => f.fechaVencimiento && f.fechaVencimiento < hoy);
+    const futuros = pend.filter(f => f.fechaVencimiento && f.fechaVencimiento >= hoy);
+    const prox = futuros.map(f => f.fechaVencimiento).sort()[0] ?? '';
+    const enProx = futuros.filter(f => f.fechaVencimiento === prox);
+    return {
+      atrasados, montoAtrasado: atrasados.reduce((s, f) => s + f.saldoPendiente, 0),
+      prox, enProx, montoProx: enProx.reduce((s, f) => s + f.saldoPendiente, 0),
+      siguientes: futuros.filter(f => f.fechaVencimiento !== prox).sort((a, b) => a.fechaVencimiento.localeCompare(b.fechaVencimiento)).slice(0, 3),
+    };
+  }, [factorajes, hoy]);
   const totales = useMemo(() => ({
     activos: factorajes.filter(f => f.numCedidas > 0).length,
     cedido: factorajes.reduce((s, f) => s + f.totalCedidoActivo, 0),
@@ -98,6 +138,37 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
         </div>
       )}
 
+      {(pagos.prox || pagos.atrasados.length > 0) && (
+        <div className="card" style={{ marginBottom: 16, borderColor: pagos.atrasados.length ? 'var(--wine)' : 'var(--warn)' }}>
+          <div className="card-pad" style={{ display: 'flex', gap: 28, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            {pagos.prox && (
+              <div>
+                <div style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Próximo pago</div>
+                <div style={{ fontSize: 22, fontWeight: 600 }} className="num">{fmtFecha(pagos.prox)} · {Q(pagos.montoProx)}</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>
+                  {cuandoToca(pagos.prox, hoy).txt} · {pagos.enProx.map(f => f.nombre || f.financiador).join(' · ')}
+                </div>
+              </div>
+            )}
+            {pagos.atrasados.length > 0 && (
+              <div>
+                <div style={{ fontSize: 10.5, color: 'var(--wine)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Atrasados</div>
+                <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--wine)' }} className="num">{Q(pagos.montoAtrasado)}</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{pagos.atrasados.length} factoraje(s) con la fecha ya pasada. Si ya se pagaron, registrá el pago en la deuda.</div>
+              </div>
+            )}
+            {pagos.siguientes.length > 0 && (
+              <div style={{ marginLeft: 'auto' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Después vienen</div>
+                {pagos.siguientes.map(f => (
+                  <div key={f.id} className="num" style={{ fontSize: 12.5 }}>{fmtFecha(f.fechaVencimiento)} · {Q(f.saldoPendiente)} <span style={{ color: 'var(--ink-4)' }}>· {f.financiador}</span></div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: 16 }}>
         <div className="kpi"><div className="kpi-label">Factorajes</div><div className="kpi-value" style={{ fontSize: 20 }}>{factorajes.length}</div><div className="kpi-delta"><span className="vs">{totales.activos} con facturas cedidas</span></div></div>
         <div className="kpi"><div className="kpi-label">Cartera cedida (activa)</div><div className="kpi-value" style={{ fontSize: 20 }}>{Q(totales.cedido)}</div><div className="kpi-delta"><span className="vs">no suma al por cobrar propio</span></div></div>
@@ -121,20 +192,37 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
             <div className="card-pad" style={{ textAlign: 'center', color: 'var(--ink-4)', padding: 28, fontSize: 12.5 }}>
               Sin factorajes{filtroFin ? ' de ese financiador' : ''}. {puedeGestionar ? 'Creá uno con "Nuevo factoraje".' : ''}
             </div>
-          ) : lista.map(f => (
+          ) : lista.map(f => {
+            const pend = pendiente(f);
+            const c = cuandoToca(f.fechaVencimiento, hoy);
+            const n = turno.get(f.id);
+            return (
             <div key={f.id} className="clickable" onClick={() => { setSel(f.id); setPreview(null); setVerHistorial(false); }}
-              style={{ padding: '10px 16px', borderTop: '1px solid var(--line-3)', background: f.id === sel ? 'var(--olive-bg)' : undefined, cursor: 'pointer' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ fontSize: 13, fontWeight: 500 }}>{f.financiador}</div>
-                <span className={'badge ' + (f.estadoDeuda === 'Vencida' ? 'badge-wine' : 'badge-outline')} style={{ fontSize: 10 }}>{f.estadoDeuda || '—'}</span>
+              style={{ padding: '10px 16px', borderTop: '1px solid var(--line-3)', background: f.id === sel ? 'var(--olive-bg)' : undefined, cursor: 'pointer', opacity: pend ? 1 : 0.6,
+                borderLeft: pend && n === 1 ? '3px solid var(--warn)' : c.atrasado && pend ? '3px solid var(--wine)' : '3px solid transparent' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                <div style={{ fontSize: 13, fontWeight: 500 }}>
+                  {n && <span className="num" style={{ fontSize: 11, color: 'var(--ink-4)', marginRight: 6 }}>{n}.</span>}
+                  {f.financiador}
+                </div>
+                {pend
+                  ? <span className={'badge ' + c.cls} style={{ fontSize: 10 }}>{c.txt}</span>
+                  : <span className="badge badge-olive" style={{ fontSize: 10 }}>Pagado</span>}
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{f.nombre || 'Sin nombre'} · {f.conRecurso ? 'con recurso' : 'sin recurso'} · vence {fmtFecha(f.fechaVencimiento)}</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginTop: 3 }}>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{f.nombre || 'Sin nombre'} · {f.conRecurso ? 'con recurso' : 'sin recurso'}</div>
+              {pend && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: c.atrasado ? 'var(--wine)' : 'var(--ink)' }}>Pagar el {fmtFecha(f.fechaVencimiento)}</span>
+                  <span className="num" style={{ fontSize: 14, fontWeight: 600, color: c.atrasado ? 'var(--wine)' : 'var(--ink)' }}>{Q(f.saldoPendiente)}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginTop: 3, color: 'var(--ink-3)' }}>
                 <span className="num">Financiado {Q(f.montoOriginal)}</span>
-                <span className="num" style={{ color: f.numCedidas ? 'var(--ink)' : 'var(--ink-4)' }}>{f.numCedidas} factura(s) · {Q(f.totalCedidoActivo)}</span>
+                <span className="num" style={{ color: f.numCedidas ? 'var(--ink-3)' : 'var(--ink-4)' }}>{f.numCedidas} factura(s) · {Q(f.totalCedidoActivo)}</span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Detalle */}
@@ -154,7 +242,7 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', borderBottom: '1px solid var(--line-3)' }}>
                 {[
                   ['Financiado', Q(fact.montoOriginal)], ['Saldo', Q(fact.saldoPendiente)], ['Reserva', pct(fact.reservaPct)],
-                  ['Comisión', pct(fact.comisionPct)], ['Interés anual', pct(fact.interesPct)], ['Vence', `${fmtFecha(fact.fechaVencimiento)}${fact.plazoDias ? ` · ${fact.plazoDias} d` : ''}`],
+                  ['Comisión', pct(fact.comisionPct)], ['Interés anual', pct(fact.interesPct)], ['Pagar el', `${fmtFecha(fact.fechaVencimiento)}${pendiente(fact) ? ` · ${cuandoToca(fact.fechaVencimiento, hoy).txt.toLowerCase()}` : ''}`],
                 ].map(([l, v]) => (
                   <div key={l} style={{ padding: '10px 14px', borderRight: '1px solid var(--line-3)' }}>
                     <div style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{l}</div>
