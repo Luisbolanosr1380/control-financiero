@@ -400,3 +400,57 @@ export async function editarDiasCredito(idApp: string, dias: number, actor: stri
   await registrarEventoAutomatico({ uuid }, { tipo: 'cambio_condicion', comentario: `Días de crédito: ${antes} → ${dias}`, actor, datos: { cambios: ['diasCredito'], antes, despues: dias } });
   return { ok: true, diasCredito: dias };
 }
+
+/* ───────────── editar una gestión / promesa (8-dic-2026) ───────────── */
+
+export interface EditarEventoInput { comentario?: string; proximoSeguimiento?: string | null; fechaPromesa?: string | null; monto?: number | null }
+const esFecha = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/**
+ * Corrige una gestión o una promesa registrada a mano (fecha prometida, monto, próximo seguimiento, comentario).
+ * Lo automático no se edita. Una promesa y su gestión de origen se mantienen iguales (gestion_id). Cada corrección queda en
+ * datos.ediciones con quién, cuándo y el antes/después: el historial no se reescribe en silencio.
+ */
+export async function editarEventoCobranza(eventoId: string, input: EditarEventoInput, actor: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
+  const { data: ev, error: e0 } = await sb.from('cobranza_evento').select('id, tipo, origen, comentario, proximo_seguimiento, fecha_promesa, monto, promesa_estado, gestion_id, datos').eq('id', eventoId).maybeSingle();
+  if (e0 || !ev) return { ok: false, error: 'No se encontró el seguimiento.' };
+  const r = ev as Record<string, unknown>;
+  if (r.origen !== 'manual' || (r.tipo !== 'gestion' && r.tipo !== 'promesa')) return { ok: false, error: 'Solo se pueden editar gestiones y promesas registradas a mano.' };
+  if (input.proximoSeguimiento && !esFecha(input.proximoSeguimiento)) return { ok: false, error: 'Fecha de seguimiento inválida.' };
+  if (input.fechaPromesa && !esFecha(input.fechaPromesa)) return { ok: false, error: 'Fecha de promesa inválida.' };
+  if (input.monto != null && !(Number(input.monto) >= 0)) return { ok: false, error: 'Monto inválido.' };
+  if (r.tipo === 'gestion' && input.comentario !== undefined && !input.comentario.trim()) return { ok: false, error: 'El comentario no puede quedar vacío.' };
+
+  const hoy = obtenerFechaHoyGuatemala();
+  const patch: Record<string, unknown> = {};
+  if (input.comentario !== undefined && r.tipo === 'gestion') patch.comentario = input.comentario.trim().slice(0, 4000);
+  if (input.proximoSeguimiento !== undefined && r.tipo === 'gestion') patch.proximo_seguimiento = input.proximoSeguimiento || null;
+  if (input.fechaPromesa !== undefined) patch.fecha_promesa = input.fechaPromesa || null;
+  if (input.monto !== undefined) patch.monto = input.monto == null ? null : Math.round(Number(input.monto) * 100) / 100;
+  if (r.tipo === 'promesa' && input.fechaPromesa) { patch.promesa_estado = input.fechaPromesa >= hoy ? 'pendiente' : r.promesa_estado; if (input.fechaPromesa >= hoy) patch.promesa_cerrada_en = null; }
+  const cambios = Object.keys(patch).filter(k => k !== 'promesa_estado' && k !== 'promesa_cerrada_en' && String(r[k] ?? '') !== String(patch[k] ?? ''));
+  if (!cambios.length) return { ok: true };
+  const antes = Object.fromEntries(cambios.map(k => [k, r[k] ?? null])), despues = Object.fromEntries(cambios.map(k => [k, patch[k] ?? null]));
+  const datos = (r.datos as Record<string, unknown>) ?? {};
+  const ediciones = Array.isArray(datos.ediciones) ? datos.ediciones : [];
+  patch.datos = { ...datos, ediciones: [...ediciones, { por: actor, en: new Date().toISOString(), antes, despues }] };
+
+  const { error } = await sb.from('cobranza_evento').update(patch).eq('id', eventoId);
+  if (error) return { ok: false, error: error.message };
+
+  // Mantener iguales la gestión y su promesa (la promesa apunta a la gestión por gestion_id).
+  const espejo: Record<string, unknown> = {};
+  if ('fecha_promesa' in patch) espejo.fecha_promesa = patch.fecha_promesa;
+  if ('monto' in patch) espejo.monto = patch.monto;
+  if (Object.keys(espejo).length) {
+    if (r.tipo === 'gestion') {
+      const prom: Record<string, unknown> = { ...espejo };
+      if (patch.fecha_promesa && String(patch.fecha_promesa) >= hoy) { prom.promesa_estado = 'pendiente'; prom.promesa_cerrada_en = null; }
+      await sb.from('cobranza_evento').update(prom).eq('gestion_id', eventoId).eq('tipo', 'promesa');
+    } else if (r.gestion_id) {
+      await sb.from('cobranza_evento').update(espejo).eq('id', String(r.gestion_id)).eq('tipo', 'gestion');
+    }
+  }
+  return { ok: true };
+}
