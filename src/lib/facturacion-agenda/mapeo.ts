@@ -153,6 +153,13 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
   const precioDe = (s: string): { ok: true; partes: Tarifa[]; avisos: string[] } | { ok: false; mensaje: string } => {
     // Solo las formas con categoría (matriz y SOCIO VIRTUAL) la exigen: SOCIO EMPRESARIAL / FEE (por territorio) e INFORNET (único) resuelven sin ella.
     if (usaCategoria(formaPrecio(s)) && !cat) return { ok: false, mensaje: `${s} se cobra por categoría y el expediente no trae categoría de prueba (PRE EMPLEO / RUTINA / ESPECIFICO).` };
+    // 041: lo que llega POR un intermediario se cobra a su precio pactado; si al intermediario le falta ese servicio
+    // (o está en Q0), manda el tarifario del cliente que paga. Lo que llega directo del cliente no pasa por acá.
+    const tInt = empresaId ? ctx.tarifaIntermediario?.get(empresaId) : undefined;
+    if (tInt && tInt.nit !== nit) {
+      const ri = resolverTarifa(ctx.tarifas, { nit: tInt.nit, tipoPrueba: s, categoria: cat, territorio: ter || undefined });
+      if (ri.estado === 'ok') return { ok: true, partes: ri.componentes ?? [ri.tarifa], avisos: [...ri.avisos, `Precio del intermediario ${tInt.nombre}.`] };
+    }
     const r = resolverTarifa(ctx.tarifas, { nit, tipoPrueba: s, categoria: cat, territorio: ter || undefined });
     if (r.estado !== 'ok') return { ok: false, mensaje: r.mensaje };
     return { ok: true, partes: r.componentes ?? [r.tarifa], avisos: r.avisos };
