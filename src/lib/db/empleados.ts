@@ -79,7 +79,9 @@ export interface Empleado {
   provisionAguinaldo: number;
   provisionVacaciones: number;
   provisionIndemnizacion: number;
-  costoTotalMensual: number;       // Salario Total (fórmula)
+  costoTotalMensual: number;       // Salario Total (fórmula) + honorarios por factura
+  /** 043: parte del pago que cobra con factura (servicios profesionales): sin IGSS ni prestaciones, fuera de planilla. */
+  honorariosFactura: number;
   costoXHora: number;
 
   bancoId?: string;
@@ -260,7 +262,8 @@ export async function getEmpleados(filtros: EmpleadosFiltros = {}): Promise<Empl
         provisionAguinaldo:     honorarios ? 0 : num(f[FE.AGUINALDO]),
         provisionVacaciones:    honorarios ? 0 : num(f[FE.VACACIONES]),
         provisionIndemnizacion: honorarios ? 0 : num(f[FE.INDEM]),
-        costoTotalMensual:      honorarios ? salarioMensual : num(f[FE.SAL_TOTAL]),
+        costoTotalMensual:      (honorarios ? salarioMensual : num(f[FE.SAL_TOTAL])) + num(f['HONORARIOS_FACTURA']),
+        honorariosFactura:      num(f['HONORARIOS_FACTURA']),
         costoXHora:             honorarios ? (salarioMensual ? salarioMensual / 240 : 0) : num(f[FE.COSTO_HORA]),
 
         bancoId:      bancoId || undefined,
@@ -573,6 +576,8 @@ export interface CrearEmpleadoInput {
   cuentaBancaria?: string;
   /** Empresa que lo emplea (catálogo empresas_relacionadas). */
   empresaEmpleadora?: string;
+  /** 043: honorarios mensuales que cobra con factura (Q, sin IVA). */
+  honorariosFactura?: number;
 }
 
 export interface EditarEmpleadoInput extends Partial<CrearEmpleadoInput> {
@@ -611,6 +616,7 @@ export async function crearEmpleado(input: CrearEmpleadoInput): Promise<Empleado
         banco: input.bancoId ?? null,
         cuenta_bancaria: input.cuentaBancaria ?? null,
         ...(input.empresaEmpleadora ? { empresa_empleadora: input.empresaEmpleadora } : {}),
+        ...(typeof input.honorariosFactura === 'number' && input.honorariosFactura > 0 ? { honorarios_factura_mensual: input.honorariosFactura } : {}),
       });
       return { ok: true, empleadoId: res.airtable_id, mensaje: `Empleado ${nombre} creado.` };
     } catch (err) {
@@ -672,6 +678,7 @@ export async function editarEmpleado(id: string, input: EditarEmpleadoInput): Pr
       if (input.cuentaBancaria)          cambios.cuenta_bancaria = input.cuentaBancaria;
       if (input.sede)                    cambios.sede = input.sede;
       if (input.empresaEmpleadora)       cambios.empresa_empleadora = input.empresaEmpleadora;
+      if (typeof input.honorariosFactura === 'number' && input.honorariosFactura >= 0) cambios.honorarios_factura_mensual = input.honorariosFactura;
       if (Object.keys(cambios).length === 0) return { ok: false, error: 'Sin cambios.' };
 
       // recomputar la fórmula materializada si cambió algún componente

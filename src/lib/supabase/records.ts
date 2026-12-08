@@ -533,6 +533,7 @@ export async function sbEmpleadosRecords(): Promise<PseudoRecord[]> {
         'TIPO DE CONTRATO': s(r.tipo_contrato),
         'Acreedor_Vinculado': link(r.acreedor),
         'EMPRESA_EMPLEADORA': s(r.empresa_empleadora),
+        'HONORARIOS_FACTURA': n(r.honorarios_factura_mensual) || undefined,
       }),
     };
   });
