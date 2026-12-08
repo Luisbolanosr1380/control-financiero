@@ -141,6 +141,9 @@ async function dbLocal(): Promise<Db> {
     'src/lib/facturacion-agenda/mapeo.ts': [/montoCalculado: c\.monto,/, /Pick<PruebaLocal, 'estadoTarifa' \| 'montoCalculado' \| 'montoAjustado'>/, /Pick<ExpedienteLocal, 'pruebas' \| 'noFactura' \| 'montoCalculado'>/, /montoSinIva: e\.montoCalculado \?\? 0/],
     'src/lib/facturacion-agenda/detalle.ts': [/montoTarifa: round2\(p\.montoCalculado \?\? 0\), montoTarifaConIva: precioConIva\(p\.montoCalculado \?\? 0\)/],
     'src/lib/db/facturacion-agenda.ts': [/montoCalculado: num\(r\.monto_calculado\)/, /monto_calculado: l\.montoCalculado/],
+    // «En proceso» (lectura): solo pasa la tarifa a montoEfectivo(); no cobra nada.
+    'src/lib/facturacion-agenda/en-proceso.ts': [/Pick<PruebaLocal, 'situacion' \| 'estadoTarifa' \| 'detalleTarifa' \| 'montoCalculado'>/],
+    'src/lib/db/en-proceso.ts': [/montoCalculado: num\(f\.monto_calculado\), montoAjustado: num\(f\.monto_ajustado\)/],
     'src/components/por-facturar/grupo-detalle.tsx': [/p\.estadoTarifa === 'resuelta' && p\.montoCalculado !== null/, /tarifa=\{p\.montoCalculado\}/, /: Q\(p\.montoCalculado\)\}/, /p\.montoCalculado > 0 && <PrecioEspecialBoton/, /montoTarifa: ajustando\.p\.montoCalculado \?\? 0/, /e\.estadoTarifa === 'resuelta' && e\.montoCalculado !== null/, /\{Q\(e\.montoCalculado\)\}/],
   };
   const fuentes = (dir: string): string[] => fs.readdirSync(path.join(process.cwd(), dir), { withFileTypes: true }).flatMap(d => d.isDirectory() ? fuentes(path.join(dir, d.name)) : /\.tsx?$/.test(d.name) && !/ 2\.tsx?$/.test(d.name) ? [path.join(dir, d.name)] : []);

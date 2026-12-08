@@ -28,12 +28,13 @@ import { badgeVisto, type ResumenAperturas } from '@/lib/detalle-link/aperturas'
 import { formatearFechaCompacta } from '@/lib/utils/fechas';
 import { formatearFechaCorta } from '@/lib/utils/fechas';
 import { textoVia, viaPorNit, type ResumenIntermediario } from '@/lib/facturacion-agenda/intermediarios';
+import { totalEnProceso } from '@/lib/facturacion-agenda/en-proceso';
 
-interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[] }
+interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[]; /** «En proceso (al terminar)»: total y clientes que solo tienen trabajo en proceso */ enProceso?: VistaPorFacturar['enProceso'] }
 type Pestana = 'facturables' | 'sin_mapear' | 'no_facturan' | 'detalles';
 
 const hoyGt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
-export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [] }: Props) {
+export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [], enProceso }: Props) {
   const [pestana, setPestana] = useState<Pestana>('facturables');
   const router = useRouter();
   const puede = usePuede();
@@ -45,8 +46,13 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
   const [via, setVia] = useState<string | null>(null);
   const intermediarioSel = intermediarios.find(i => i.id === via) ?? null;
   const viaNit = useMemo(() => viaPorNit(intermediarios), [intermediarios]);
-  const filas = useMemo(() => filtrarGrupos(grupos, q, soloAccion).filter(g => !intermediarioSel || (!!g.nit && intermediarioSel.nits.includes(g.nit))), [grupos, q, soloAccion, intermediarioSel]);
+  // «En proceso»: clic en el KPI → solo los clientes con trabajo en proceso (también los que hoy no tienen nada listo), ordenados por lo que viene.
+  const [soloEnProceso, setSoloEnProceso] = useState(false);
+  const ep = enProceso?.total ?? null;
+  const gruposBase = useMemo(() => (soloEnProceso ? [...grupos.filter(g => g.enProceso), ...(enProceso?.soloEnProceso ?? [])].sort((a, b) => (b.enProceso?.valor ?? 0) - (a.enProceso?.valor ?? 0) || a.nombre.localeCompare(b.nombre, 'es')) : grupos), [grupos, enProceso, soloEnProceso]);
+  const filas = useMemo(() => filtrarGrupos(gruposBase, q, soloAccion).filter(g => !intermediarioSel || (!!g.nit && intermediarioSel.nits.includes(g.nit))), [gruposBase, q, soloAccion, intermediarioSel]);
   const irASinMapear = () => setPestana('sin_mapear');
+  const alternarEnProceso = () => { setPestana('facturables'); setSoloEnProceso(v => !v); };
 
   const traer = async () => {
     setBusy(true);
@@ -107,9 +113,10 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
         </div>
       )}
 
-      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(8, 1fr)', marginBottom: 14 }}>
+      <div className="kpi-grid" style={{ gridTemplateColumns: `repeat(${ep ? 9 : 8}, 1fr)`, marginBottom: 14 }}>
         <div className="kpi" data-kpi="listos"><div className="kpi-label">Listos para facturar</div><div className="kpi-value">{kpis.listos}</div><div className="kpi-delta"><span className="vs">{kpis.clientes} cliente{kpis.clientes === 1 ? '' : 's'} · {total} expedientes en total</span></div></div>
         <div className="kpi" data-kpi="pendientes" title="Pruebas que esperan resultado en la Agenda (polígrafo en cola / agendado, socio en proceso…): se cobran cuando la Agenda cargue el resultado"><div className="kpi-label">Pendiente de resultado</div><div className="kpi-value" style={{ color: 'var(--ink-3)' }}>{kpis.pendientes}</div><div className="kpi-delta"><span className="vs">{kpis.pendientesExpedientes} candidato{kpis.pendientesExpedientes === 1 ? '' : 's'}{kpis.parciales ? ` · ${kpis.parciales} con cobro parcial` : ''}</span></div></div>
+        {ep && <div className="kpi" data-kpi="en-proceso" role="button" tabIndex={0} aria-pressed={soloEnProceso} onClick={alternarEnProceso} onKeyDown={e => { if (e.key === 'Enter') alternarEnProceso(); }} style={{ cursor: 'pointer', outline: soloEnProceso ? '2px solid var(--ink-3)' : undefined }} title={`Lo que ya está agendado o en curso y se va a poder facturar cuando termine. Es un estimado, sin IVA: ${Q(ep.valorConPrecio)} con precio (${ep.conPrecio}) + ${Q(ep.valorEstimado)} estimado con el precio metropolitano porque todavía no hay visita (${ep.estimadas}). En riesgo (desiste / no se presentó): ${Q(ep.valorEnRiesgo)}, no suma. Clic: ver los clientes con trabajo en proceso.`}><div className="kpi-label">En proceso (al terminar)</div><div className="kpi-value" style={{ color: 'var(--ink-2, var(--ink-3))' }}>{Q(ep.valor)}</div><div className="kpi-delta"><span className="vs">{ep.pruebas} prueba{ep.pruebas === 1 ? '' : 's'}<br />+ {ep.sinEstimar} sin estimar · {ep.enRiesgo} en riesgo{ep.estancadas ? ` · ${ep.estancadas} con más de 90 días` : ''}</span></div></div>}
         <div className="kpi" data-kpi="total"><div className="kpi-label">Total sin IVA</div><div className="kpi-value">{Q(kpis.totalSinIva)}</div><div className="kpi-delta"><span className="vs">con IVA {Q(kpis.totalConIva)}</span></div></div>
         <div className="kpi" data-kpi="sin-tarifa"><div className="kpi-label">Sin tarifa</div><div className="kpi-value" style={{ color: kpis.sinTarifa ? 'var(--burnt, #b5651d)' : undefined }}>{kpis.sinTarifa}</div><div className="kpi-delta"><span className="vs">falta cargarla en el tarifario</span></div></div>
         <div className="kpi" data-kpi="sin-mapear" role="button" tabIndex={0} onClick={irASinMapear} onKeyDown={e => { if (e.key === 'Enter') irASinMapear(); }} style={{ cursor: 'pointer' }} title="Ver las empresas sin mapear"><div className="kpi-label">Cliente sin mapear</div><div className="kpi-value" style={{ color: kpis.sinMapear ? 'var(--wine)' : undefined }}>{kpis.sinMapear}</div><div className="kpi-delta"><span className="vs">{sinMapear.empresas} empresa{sinMapear.empresas === 1 ? '' : 's'} de la Agenda · mapear →</span></div></div>
@@ -170,15 +177,16 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
             Solo con tarifas faltantes <span className="cell-mute">({grupos.filter(g => g.sinTarifa).length})</span>
           </label>
           {intermediarioSel && <span className="badge badge-outline" data-filtro-via={intermediarioSel.nombre} style={{ fontSize: 11 }}>vía {intermediarioSel.nombre} <button type="button" onClick={() => setVia(null)} aria-label="Quitar el filtro de intermediario" style={{ border: 0, background: 'none', cursor: 'pointer', padding: '0 0 0 4px', color: 'inherit' }}>✕</button></span>}
+          {soloEnProceso && <span className="badge badge-outline" data-filtro-en-proceso style={{ fontSize: 11 }}>Con trabajo en proceso <button type="button" onClick={() => setSoloEnProceso(false)} aria-label="Quitar el filtro de en proceso" style={{ border: 0, background: 'none', cursor: 'pointer', padding: '0 0 0 4px', color: 'inherit' }}>✕</button></span>}
           <span style={{ marginLeft: 'auto', color: 'var(--ink-4)' }}>{filas.length} cliente{filas.length === 1 ? '' : 's'}</span>
         </div>
       </div>
 
       <div className="card">
         <table className="table">
-          <thead><tr><th>Cliente</th><th className="num">Listos</th><th className="num">Total sin IVA</th><th className="num">Con IVA</th><th className="num">Sin tarifa</th><th className="num">Sin mapear</th><th className="num">Facturados</th><th>Desde</th><th style={{ width: 160 }}>Estado</th></tr></thead>
+          <thead><tr><th>Cliente</th><th className="num">Listos</th><th className="num">Total sin IVA</th><th className="num">Con IVA</th><th className="num" title="Lo que viene: pruebas agendadas o en curso, con su valor estimado sin IVA. No se puede facturar todavía.">En proceso</th><th className="num">Sin tarifa</th><th className="num">Sin mapear</th><th className="num">Facturados</th><th>Desde</th><th style={{ width: 160 }}>Estado</th></tr></thead>
           <tbody>
-            {filas.length === 0 && <tr><td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>{grupos.length === 0 ? (sinMapear.expedientes ? 'Ningún cliente con precio resuelto todavía: mapeá las empresas en la pestaña "Sin mapear".' : configurada ? 'Todavía no hay expedientes: corré "Traer ahora" o esperá el cron.' : 'Sin expedientes en esta base.') : intermediarioSel ? `Ningún cliente con expedientes en cola vía ${intermediarioSel.nombre}${intermediarioSel.faltan ? ': falta asignar quién paga' : ''}.` : 'Ningún cliente con esa búsqueda.'}</td></tr>}
+            {filas.length === 0 && <tr><td colSpan={10} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>{soloEnProceso && !q && !intermediarioSel ? 'Ningún cliente con trabajo en proceso.' : grupos.length === 0 ? (sinMapear.expedientes ? 'Ningún cliente con precio resuelto todavía: mapeá las empresas en la pestaña "Sin mapear".' : configurada ? 'Todavía no hay expedientes: corré "Traer ahora" o esperá el cron.' : 'Sin expedientes en esta base.') : intermediarioSel ? `Ningún cliente con expedientes en cola vía ${intermediarioSel.nombre}${intermediarioSel.faltan ? ': falta asignar quién paga' : ''}.` : 'Ningún cliente con esa búsqueda.'}</td></tr>}
             {filas.map(g => {
               const href = `/por-facturar/${encodeURIComponent(g.clave)}`;
               return (
@@ -191,6 +199,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
                   <td className="num cell-strong">{g.listos || '—'}</td>
                   <td className="num">{g.totalSinIva ? Q(g.totalSinIva) : '—'}</td>
                   <td className="num cell-mute">{g.totalConIva ? Q(g.totalConIva) : '—'}</td>
+                  <td className="num" data-en-proceso={g.enProceso ? totalEnProceso(g.enProceso) : 0} title={g.enProceso ? `${g.enProceso.pruebas} con valor (${g.enProceso.estimadas} estimada${g.enProceso.estimadas === 1 ? '' : 's'}) · ${g.enProceso.sinEstimar} sin estimar · ${g.enProceso.enRiesgo} en riesgo${g.enProceso.estancadas ? ` · ${g.enProceso.estancadas} con más de 90 días` : ''}` : undefined}>{g.enProceso ? <>{g.enProceso.valor ? <span style={{ fontStyle: g.enProceso.estimadas ? 'italic' : undefined }}>{Q(g.enProceso.valor)}</span> : <span className="cell-mute">sin estimar</span>}<div className="cell-mute" style={{ fontSize: 11 }}>{totalEnProceso(g.enProceso)} prueba{totalEnProceso(g.enProceso) === 1 ? '' : 's'}{g.enProceso.enRiesgo ? ` · ${g.enProceso.enRiesgo} en riesgo` : ''}</div></> : <span className="cell-mute">—</span>}</td>
                   <td className="num" style={{ color: g.sinTarifa ? 'var(--burnt, #b5651d)' : undefined }}>{g.sinTarifa || '—'}</td>
                   <td className="num" style={{ color: g.sinMapear ? 'var(--wine)' : undefined }}>{g.sinMapear || '—'}</td>
                   <td className="num">{g.facturados || '—'}{g.writebackPendiente ? <span className="badge badge-wine" style={{ fontSize: 10, marginLeft: 6 }} title="Factura creada, falta confirmar en Agenda">{g.writebackPendiente} sin confirmar</span> : null}</td>
@@ -199,7 +208,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
                     {g.sinMapear > 0 && <span className="badge badge-wine" style={{ fontSize: 10 }}>Sin mapear</span>}
                     {g.sinTarifa > 0 && <span className="badge badge-warn" style={{ fontSize: 10, marginLeft: g.sinMapear ? 4 : 0 }}>Sin tarifa</span>}
                     {!g.sinMapear && !g.sinTarifa && g.listos > 0 && <span className="badge badge-olive" style={{ fontSize: 10 }}>Listo</span>}
-                    {!g.sinMapear && !g.sinTarifa && !g.listos && <span className="badge badge-mute" style={{ fontSize: 10 }}>Al día</span>}
+                    {!g.sinMapear && !g.sinTarifa && !g.listos && <span className="badge badge-mute" style={{ fontSize: 10 }}>{g.enProceso && !g.facturados ? 'En proceso' : 'Al día'}</span>}
                     {g.conMegapaca > 0 && <span className="badge badge-outline" style={{ fontSize: 10, marginLeft: 4 }} title="Expedientes con cobro Megapaca aparte">Megapaca</span>}
                     {g.nit && (paquetesPorNit?.[g.nit] ?? []).map(pq => { const est = estadoEfectivo(pq, hoyGt); return est === 'por_agotarse' || est === 'agotado' || est === 'vence_pronto' || est === 'vencido' ? <span key={pq.id} className={'badge ' + (est === 'por_agotarse' || est === 'vence_pronto' ? 'badge-warn' : 'badge-wine')} style={{ fontSize: 10, marginLeft: 4 }} data-badge-paquete={est} title={`Paquete ${pq.correlativo}`}>{est === 'por_agotarse' ? 'Por agotarse' : est === 'agotado' ? 'Agotado' : est === 'vence_pronto' ? 'Vence pronto' : 'Paquete vencido'}</span> : <span key={pq.id} className="badge badge-outline" style={{ fontSize: 10, marginLeft: 4 }} data-badge-paquete={est} title={`Paquete ${pq.correlativo}`}>Paquete</span>; })}
                   </td>
