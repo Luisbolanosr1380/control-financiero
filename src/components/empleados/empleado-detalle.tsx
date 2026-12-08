@@ -139,6 +139,7 @@ export function EmpleadoDetalle({ empleado: e, deudasSalariales, centros, depart
             <Dato label="Sede" valor={e.sede ?? '—'} />
             <Dato label="ID puesto" valor={e.idPuesto ?? '—'} />
             <Dato label="Tipo contrato" valor={e.tipoContrato ?? '—'} />
+            {e.honorariosFactura > 0 && <Dato label="Honorarios por factura" valor={`${Q(e.honorariosFactura)} / mes`} extra="fuera de planilla · sin IGSS ni prestaciones · se suma al costo total" />}
           </div>
         </div>
 

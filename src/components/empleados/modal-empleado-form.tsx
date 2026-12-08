@@ -41,6 +41,7 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, empr
   const [empresa, setEmpresa]             = useState(empleado?.empresaEmpleadora ?? empresas[0] ?? '');
   const [puesto, setPuesto]               = useState(empleado?.idPuesto ?? '');
   const [sede, setSede]                   = useState(empleado?.sede ?? '');
+  const [honorariosFactura, setHonorariosFactura] = useState((empleado?.honorariosFactura ?? 0).toFixed(2));
   // El valor actual siempre aparece en la lista, aunque venga con otro nombre del sistema viejo.
   const opcionesContrato = tipoContrato && !(TIPOS_CONTRATO as readonly string[]).includes(tipoContrato) ? [tipoContrato, ...TIPOS_CONTRATO] : [...TIPOS_CONTRATO];
   const opcionesEmpresa = empresa && !empresas.includes(empresa) ? [empresa, ...empresas] : [...empresas];
@@ -78,6 +79,7 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, empr
         empresaEmpleadora: empresa || undefined,
         idPuesto: puesto.trim() || undefined,
         sede: sede.trim() || undefined,
+        honorariosFactura: parseNum(honorariosFactura),
       };
       const res = modo === 'crear'
         ? await crearEmpleadoAction(payload)
@@ -188,6 +190,10 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, empr
             <div className="field" style={{ margin: 0 }}>
               <label className="label">Bono variable mensual (Q)</label>
               <input type="text" inputMode="decimal" className="input num" value={bonoVariable} onChange={(e) => setBonoVariable(e.target.value)} disabled={loading} />
+            </div>
+            <div className="field" style={{ margin: 0 }}>
+              <label className="label">Honorarios por factura (Q/mes)</label>
+              <input type="text" inputMode="decimal" className="input num" value={honorariosFactura} onChange={(e) => setHonorariosFactura(e.target.value)} disabled={loading} title="La parte que cobra con factura (servicios profesionales). No lleva IGSS ni prestaciones y no entra a la planilla; se suma a su costo total." />
             </div>
             <div className="field" style={{ margin: 0 }}>
               <label className="label">Banco</label>
