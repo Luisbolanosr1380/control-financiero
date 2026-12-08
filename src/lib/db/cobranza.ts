@@ -362,7 +362,10 @@ export async function getResumenCobranza(): Promise<ResumenCobranza> {
     } else if (r.tipo === 'promesa' && (r.promesa_estado === 'pendiente' || r.promesa_estado === 'incumplida') && r.fecha_promesa) {
       const fp = String(r.fecha_promesa), vencida = r.promesa_estado === 'incumplida' || fp < hoy;
       const a = out.porCliente[cid] ?? (out.porCliente[cid] = { ultimaGestion: fecha, diasDesdeUltima: Math.max(0, diasEntre(fecha, hoy)), numGestiones: 0, promesaVencida: false });
-      if (!a.fechaPagoPromesa) { a.fechaPagoPromesa = fp; a.promesaVencida = vencida; }
+      // 8-dic-2026: una promesa ligada a facturas es SOLO de esas facturas. Como promesa del cliente cuenta solo la que no
+      // nombra ninguna factura; si no, la promesa de una factura aparecía como «prometido» en todas las demás del cliente.
+      const sinFacturas = !Array.isArray(r.facturas) || r.facturas.length === 0;
+      if (sinFacturas && !a.fechaPagoPromesa) { a.fechaPagoPromesa = fp; a.promesaVencida = vencida; }
       for (const nf of (Array.isArray(r.facturas) ? r.facturas.map(String) : [])) if (!out.porFactura[nf]) out.porFactura[nf] = { fechaPromesa: fp, promesaVencida: vencida };
     }
   }
