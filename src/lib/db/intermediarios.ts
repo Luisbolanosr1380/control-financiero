@@ -34,44 +34,35 @@ export async function intermediariosDisponible(): Promise<boolean> {
   return !error;
 }
 
-/** Lectura paginada ordenada por la llave de la tabla (las tablas de la 040 no tienen columna `id`). */
-async function leerTodo<T>(tabla: string, select: string, orden: string[], fuente?: string): Promise<T[]> {
-  const sb = supabase(); if (!sb) return [];
-  const out: T[] = [];
-  for (let p = 0; ; p++) {
-    let q = sb.from(tabla).select(select);
-    if (fuente) q = q.eq('fuente', fuente);
-    for (const c of orden) q = q.order(c, { ascending: true });
-    const { data, error } = await q.range(p * 1000, p * 1000 + 999);
-    if (error) throw new Error(`supabase ${tabla}: ${error.message}`);
-    out.push(...((data ?? []) as T[]));
-    if ((data ?? []).length < 1000) break;
-  }
-  return out;
-}
-
 export interface Pagadores { deExpediente: Map<string, Pagador>; alias: Map<string, Pagador> }
+
+/** La TABLA no existe (base sin la 040). Una columna que falta u otro error NO cuenta: eso es una falla de lectura. */
+const sinTablaPagadores = (msg: string) => /facturacion_pagador|pagador_alias/i.test(msg) && /could not find the table|relation .* does not exist/i.test(msg);
 
 /**
  * Quién paga, para la resolución del cliente (forma A): las asignaciones por expediente y los alias, ya traducidos al NIT
  * comparable del cliente. Un cliente inactivo o sin NIT no resuelve (el expediente vuelve a «falta asignar quién paga»).
+ *
+ * Solo «la tabla no existe» (base sin la 040) devuelve vacío. Cualquier otra falla de lectura SE LANZA: un vacío acá se
+ * lee como «nadie tiene quién paga», y el sync o «Re-resolver» devolverían a «falta asignar» expedientes ya asignados
+ * (8-dic-2026: la lectura ordenaba por una columna `id` que estas tablas no tienen y el error se tragaba como «falta la 040»).
  */
 export async function leerPagadores(): Promise<Pagadores> {
   const out: Pagadores = { deExpediente: new Map(), alias: new Map() };
+  let asignados: { id_externo: string; cliente_id: string }[], alias: { empresa_id_externo: string; nombre_normalizado: string; cliente_id: string }[];
   try {
-    // Ojo: fetchAll ordena por `id`, y estas dos tablas no tienen esa columna (su llave es compuesta): con fetchAll la
-    // lectura fallaba, el error se tomaba como «falta la 040» y nadie quedaba con quién paga (8-dic-2026).
-    const [asignados, alias] = await Promise.all([
-      leerTodo<{ id_externo: string; cliente_id: string }>('facturacion_pagador', 'id_externo, cliente_id', ['id_externo'], FUENTE),
-      leerTodo<{ empresa_id_externo: string; nombre_normalizado: string; cliente_id: string }>('pagador_alias', 'empresa_id_externo, nombre_normalizado, cliente_id', ['empresa_id_externo', 'nombre_normalizado']),
+    // Las dos tablas tienen llave compuesta, sin columna `id`: fetchAll necesita `llave`.
+    [asignados, alias] = await Promise.all([
+      fetchAll<{ id_externo: string; cliente_id: string }>('facturacion_pagador', { select: 'id_externo, cliente_id', eq: { fuente: FUENTE }, llave: ['fuente', 'id_externo'] }),
+      fetchAll<{ empresa_id_externo: string; nombre_normalizado: string; cliente_id: string }>('pagador_alias', { select: 'empresa_id_externo, nombre_normalizado, cliente_id', llave: ['empresa_id_externo', 'nombre_normalizado'] }),
     ]);
-    if (!asignados.length && !alias.length) return out;
-    const clientes = await fetchAll<{ id: string; nit: string | null; activo: boolean | null }>('clientes', { select: 'id, nit, activo' });
-    const nitDe = new Map<string, string>();
-    for (const c of clientes) { const k = nitComparable(c.nit); if (k && !nitEsPlaceholder(k) && c.activo !== false) nitDe.set(c.id, k); }
-    for (const a of asignados) { const nit = nitDe.get(a.cliente_id); if (nit) out.deExpediente.set(a.id_externo, { nit, clienteId: a.cliente_id }); }
-    for (const a of alias) { const nit = nitDe.get(a.cliente_id); if (nit) out.alias.set(`${a.empresa_id_externo}|${a.nombre_normalizado}`, { nit, clienteId: a.cliente_id }); }
-  } catch (e) { const m = e instanceof Error ? e.message : String(e); if (!falta040(m)) console.error('leerPagadores:', m); }
+  } catch (e) { const m = e instanceof Error ? e.message : String(e); if (sinTablaPagadores(m)) return out; throw new Error(`No se pudo leer quién paga (facturacion_pagador / pagador_alias): ${m}`); }
+  if (!asignados.length && !alias.length) return out;
+  const clientes = await fetchAll<{ id: string; nit: string | null; activo: boolean | null }>('clientes', { select: 'id, nit, activo' });
+  const nitDe = new Map<string, string>();
+  for (const c of clientes) { const k = nitComparable(c.nit); if (k && !nitEsPlaceholder(k) && c.activo !== false) nitDe.set(c.id, k); }
+  for (const a of asignados) { const nit = nitDe.get(a.cliente_id); if (nit) out.deExpediente.set(a.id_externo, { nit, clienteId: a.cliente_id }); }
+  for (const a of alias) { const nit = nitDe.get(a.cliente_id); if (nit) out.alias.set(`${a.empresa_id_externo}|${a.nombre_normalizado}`, { nit, clienteId: a.cliente_id }); }
   return out;
 }
 export { claveAlias };

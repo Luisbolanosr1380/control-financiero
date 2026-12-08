@@ -30,6 +30,9 @@ import http from 'node:http';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const base = (process.argv[2] ?? 'hit').toLowerCase();
+// Este validador ESCRIBE (siembra, corre el sync contra un doble y borra facturacion_sync_estado): solo HIT. Antes,
+// cualquier argumento que no fuera `hit` (por ejemplo `local`) caía en .env.local, que es Golden (8-dic-2026).
+if (base !== 'hit') { console.error(`validate-facturacion-agenda.ts escribe en la base: solo corre contra HIT (recibí "${base}"). Uso: npx tsx scripts/validate-facturacion-agenda.ts hit`); process.exit(2); }
 const CONSERVAR = process.argv.includes('--conservar');
 const SOLO_LIMPIAR = process.argv.includes('--solo-limpiar');
 const envFile = base === 'hit' ? '.env.hit.vercel' : '.env.local';

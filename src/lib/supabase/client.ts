@@ -28,6 +28,11 @@ export function supabase(): SupabaseClient | null {
 /**
  * Fetch paginado completo (sin caps — lección F-BF-004). PostgREST corta en
  * ~1000 filas por request; esto agota todas las páginas.
+ *
+ * El orden estable de la paginación es la columna `id`. Una tabla SIN columna `id` (llave compuesta o natural:
+ * facturacion_pagador, pagador_alias, los puentes de etiquetas, meta_mensual…) tiene que pasar `llave` con las
+ * columnas de su llave: sin eso PostgREST rechaza la consulta entera («column … id does not exist»).
+ * `scripts/validate-lecturas-paginadas.ts` revisa todas las llamadas contra el esquema.
  */
 export async function fetchAll<T = Record<string, unknown>>(
   tabla: string,
@@ -37,6 +42,8 @@ export async function fetchAll<T = Record<string, unknown>>(
     eq?: Record<string, string | number | boolean>;
     /** ordenar por columna (para replicar sorts de Airtable) */
     order?: { column: string; ascending: boolean };
+    /** columnas de la llave, para una tabla sin columna `id` (reemplaza el orden estable por `id`) */
+    llave?: string[];
   } = {},
 ): Promise<T[]> {
   const sb = supabase();
@@ -48,7 +55,7 @@ export async function fetchAll<T = Record<string, unknown>>(
     if (opts.eq) for (const [k, v] of Object.entries(opts.eq)) q = q.eq(k, v);
     if (opts.order) q = q.order(opts.order.column, { ascending: opts.order.ascending, nullsFirst: false });
     // Orden secundario estable para que la paginación no duplique/omita filas.
-    q = q.order('id', { ascending: true });
+    for (const c of opts.llave?.length ? opts.llave : ['id']) q = q.order(c, { ascending: true });
     const { data, error } = await q.range(page * PAGE, page * PAGE + PAGE - 1);
     if (error) throw new Error(`supabase ${tabla}: ${error.message}`);
     out.push(...((data ?? []) as T[]));
