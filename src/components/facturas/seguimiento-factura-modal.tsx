@@ -10,6 +10,7 @@ import { ModalBase } from '@/components/conciliacion/modal-base';
 import { Q, formatDate } from '@/lib/utils';
 import { getHistorialFacturaAction } from '@/app/(app)/facturacion/pendientes/actions';
 import type { EventoCobranza } from '@/lib/db/cobranza';
+import { EditarEventoModal, esEditable } from '@/components/cobranza/editar-evento-modal';
 import { ETIQUETA_TIPO_EVENTO, ETIQUETA_CANAL, ETIQUETA_RESULTADO, ETIQUETA_PROMESA, esResultado } from '@/lib/cobranza/estado';
 
 /** Color del seguimiento por antigüedad de la última gestión. */
@@ -27,6 +28,8 @@ export function SeguimientoFacturaModal({ noFactura, cliente, saldo, onRegistrar
 }) {
   const [eventos, setEventos] = useState<EventoCobranza[] | null>(null);
   const [error, setError] = useState('');
+  const [editando, setEditando] = useState<EventoCobranza | null>(null);
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let vivo = true;
@@ -35,7 +38,7 @@ export function SeguimientoFacturaModal({ noFactura, cliente, saldo, onRegistrar
       if (r.ok) setEventos(r.eventos); else { setError(r.error); setEventos([]); }
     });
     return () => { vivo = false; };
-  }, [noFactura]);
+  }, [noFactura, version]);
 
   return (
     <ModalBase titulo={`Seguimiento · factura ${noFactura}`} ancho={680} onClose={onClose}
@@ -62,7 +65,10 @@ export function SeguimientoFacturaModal({ noFactura, cliente, saldo, onRegistrar
                       {esResultado(ev.resultado) && <> · {ETIQUETA_RESULTADO[ev.resultado]}</>}
                       {general && <span className="badge badge-outline" style={{ fontSize: 10, marginLeft: 6 }}>general del cliente</span>}
                     </span>
-                    <span className="num" style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{formatDate(ev.fecha.slice(0, 10))} · {quien(ev.creadoPor)}</span>
+                    <span className="num" style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>
+                      {formatDate(ev.fecha.slice(0, 10))} · {quien(ev.creadoPor)}
+                      {esEditable(ev) && <button type="button" className="btn btn-ghost" style={{ padding: '0 6px', fontSize: 11, marginLeft: 4 }} onClick={() => setEditando(ev)}>Editar</button>}
+                    </span>
                   </div>
                   {(ev.contactoNombre || ev.contactoTexto) && <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Con: {ev.contactoNombre || ev.contactoTexto}</div>}
                   {ev.comentario && <div style={{ fontSize: 12.5, marginTop: 3, whiteSpace: 'pre-wrap' }}>{ev.comentario}</div>}
@@ -79,6 +85,7 @@ export function SeguimientoFacturaModal({ noFactura, cliente, saldo, onRegistrar
             })}
           </div>
         )}
+      {editando && <EditarEventoModal evento={editando} onClose={() => setEditando(null)} onListo={() => { setEditando(null); setVersion(v => v + 1); }} />}
     </ModalBase>
   );
 }

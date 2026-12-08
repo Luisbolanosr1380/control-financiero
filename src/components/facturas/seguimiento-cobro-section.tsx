@@ -17,6 +17,7 @@ import { Q, formatDateDDMMYYYY } from '@/lib/utils';
 import { formatearFechaConHora } from '@/lib/utils/fechas';
 import { usePuede } from '@/components/auth/permisos';
 import { GestionForm } from '@/components/cobranza/gestion-form';
+import { EditarEventoModal, esEditable } from '@/components/cobranza/editar-evento-modal';
 import { ETIQUETA_CANAL, ETIQUETA_ESTADO_BASE, ETIQUETA_MODIFICADOR, ETIQUETA_PROMESA, ETIQUETA_RESULTADO, ETIQUETA_TIPO_EVENTO, BADGE_ESTADO_BASE } from '@/lib/cobranza/estado';
 import { fechaCorta } from '@/lib/cobranza/seguimiento';
 import type { SeguimientoDeFactura } from '@/lib/db/cobranza-facturas';
@@ -39,6 +40,7 @@ export function SeguimientoCobroSection({ datos: d }: { datos: SeguimientoDeFact
   const [abierta, setAbierta] = useState(!cobrada);
   const [conCliente, setConCliente] = useState(false);
   const [form, setForm] = useState(false);
+  const [editando, setEditando] = useState<Ev | null>(null);
   const eventos: Ev[] = (conCliente ? [...d.eventosFactura, ...d.eventosCliente] : d.eventosFactura).sort((a, b) => b.fecha.localeCompare(a.fecha));
   const pref = d.contactoPreferido;
 
@@ -86,13 +88,14 @@ export function SeguimientoCobroSection({ datos: d }: { datos: SeguimientoDeFact
               {eventos.map(e => (
                 <div key={e.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, 130px) minmax(0, 1fr)', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--line-3)' }} data-evento={e.tipo} data-evento-id={e.id} data-general={e.facturas.length === 0 ? '1' : '0'}>
                   <div className="cell-mute" style={{ fontSize: 11 }}>{formatearFechaConHora(e.fecha)}<br /><span>{ETIQUETA_TIPO_EVENTO[e.tipo]}{e.origen === 'automatico' ? '' : ` · ${e.creadoPor}`}</span>{e.facturas.length === 0 && <span className="badge badge-mute" style={{ marginLeft: 4, fontSize: 9.5 }}>general</span>}</div>
-                  <div>{describir(e)}{e.adjuntos.length > 0 && <span className="cell-mute"> · {e.adjuntos.map(a => <a key={a.id} href={`/api/cobranza-adjunto/${a.id}`} target="_blank" rel="noreferrer" style={{ marginLeft: 4, textDecoration: 'underline' }}>{a.nombre}</a>)}</span>}</div>
+                  <div>{describir(e)}{puede('gestionar_cobranza') && esEditable(e) && <button type="button" className="btn btn-ghost" style={{ padding: '0 6px', fontSize: 11, marginLeft: 6 }} onClick={() => setEditando(e)} data-accion="editar-evento">Editar</button>}{Array.isArray(e.datos?.ediciones) && (e.datos.ediciones as unknown[]).length > 0 && <span className="cell-mute" style={{ fontSize: 11 }}> · editado</span>}{e.adjuntos.length > 0 && <span className="cell-mute"> · {e.adjuntos.map(a => <a key={a.id} href={`/api/cobranza-adjunto/${a.id}`} target="_blank" rel="noreferrer" style={{ marginLeft: 4, textDecoration: 'underline' }}>{a.nombre}</a>)}</span>}</div>
                 </div>
               ))}
             </div>
           )}
         </div>
       )}
+      {editando && <EditarEventoModal evento={editando} onClose={() => setEditando(null)} onListo={() => { setEditando(null); router.refresh(); }} />}
       {form && (
         <GestionForm
           clienteId={d.clienteId} clienteNombre={d.clienteNombre} contactos={d.contactos}

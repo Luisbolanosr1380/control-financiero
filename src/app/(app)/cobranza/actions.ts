@@ -138,3 +138,13 @@ export async function editarReglaCobranzaAction(clave: string, input: { activo?:
   if (r.ok) { revalidatePath('/cobranza/plantillas'); revalidatePath('/cobranza/recordatorios'); revalidatePath('/cobranza'); }
   return r;
 }
+
+/** 8-dic-2026: corregir una gestión o promesa (fecha prometida, monto, próximo seguimiento, comentario). */
+export async function editarEventoCobranzaAction(eventoId: string, input: import('@/lib/db/cobranza').EditarEventoInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const permiso = await autorizar('gestionar_cobranza');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const { editarEventoCobranza } = await import('@/lib/db/cobranza');
+  const r = await editarEventoCobranza(eventoId, input, permiso.email);
+  if (r.ok) { revalidatePath('/facturacion', 'layout'); revalidatePath('/cobranza', 'layout'); }
+  return r;
+}
