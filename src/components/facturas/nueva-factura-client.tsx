@@ -9,7 +9,8 @@ import { toast } from 'sonner';
 import { I } from '@/components/common/icons';
 import { Q, formatDate } from '@/lib/utils';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
-import { crearFacturaAction, checkFacturaExiste, prepararAdjuntoFacturaAction, confirmarAdjuntoFacturaAction } from '@/app/(app)/facturacion/nueva/actions';
+import { crearFacturaAction, checkFacturaExiste } from '@/app/(app)/facturacion/nueva/actions';
+import { subirAdjuntoFactura } from '@/lib/facturas/subir-adjunto';
 import type { Customer } from '@/lib/types';
 import type { CentroCosto } from '@/lib/db/centros';
 import { ModalClienteForm } from '@/components/clientes/modal-cliente-form';
@@ -149,7 +150,7 @@ export function NuevaFacturaClient({ clientes, centros }: Props) {
     let pdfOk = false;
     let pdfFallo = '';
     if (res.ok && pdf && res.recordIdPrincipal) {
-      pdfFallo = await subirPdfDirecto(res.recordIdPrincipal, pdf);
+      pdfFallo = await subirAdjuntoFactura(res.recordIdPrincipal, pdf);
       pdfOk = !pdfFallo;
     }
     setPending(false);
@@ -449,30 +450,5 @@ function Total({ label, value, strong }: { label: string; value: number; strong?
       <div className="num" style={{ fontSize: strong ? 20 : 15, fontWeight: strong ? 600 : 500, color: strong ? 'var(--ink)' : 'var(--ink-2)' }}>{Q(value)}</div>
     </div>
   );
-}
-
-/** Sube el PDF directo a Storage con una URL firmada y lo liga a la factura. Devuelve '' si salió bien, o el motivo. */
-async function subirPdfDirecto(recordId: string, file: File): Promise<string> {
-  try {
-    const tipo = file.type || 'application/pdf';
-    const prep = await prepararAdjuntoFacturaAction(recordId, file.name || 'factura.pdf', tipo);
-    if (!prep.ok) return prep.error;
-    const ctrl = new AbortController();
-    const corte = setTimeout(() => ctrl.abort(), 90_000);
-    let resp: Response;
-    try {
-      resp = await fetch(prep.signedUrl, {
-        method: 'PUT',
-        headers: { 'content-type': tipo, 'x-upsert': 'true', 'cache-control': 'max-age=3600' },
-        body: file,
-        signal: ctrl.signal,
-      });
-    } finally { clearTimeout(corte); }
-    if (!resp.ok) return `almacenamiento respondió ${resp.status}`;
-    const conf = await confirmarAdjuntoFacturaAction(recordId, prep.path, prep.nombre);
-    return conf.ok ? '' : conf.error;
-  } catch (e) {
-    return e instanceof Error && e.name === 'AbortError' ? 'la subida tardó demasiado' : 'error de red';
-  }
 }
 
