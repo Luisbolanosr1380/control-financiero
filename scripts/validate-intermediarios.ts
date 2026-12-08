@@ -14,7 +14,8 @@
  *     asignarPagador, procesarExpedientes = sync / webhook, «Re-resolver», prefijo en el sync). Siembra con el prefijo
  *     INTV- y limpia al terminar.
  *  G. Solo `golden` (SOLO LECTURA): cuántos expedientes de Cibus y Grupo Apolo en cola resolverían las sugerencias por
- *     nombre y cuántos quedan para asignar a mano.
+ *     nombre y cuántos quedan para asignar a mano. Y quién paga de punta a punta: lo guardado en las tablas = lo que lee
+ *     leerPagadores = lo aplicado en el espejo (ningún expediente con quién paga sigue en «falta asignar»).
  *
  * Uso: npx tsx scripts/validate-intermediarios.ts local      (A, B y C; no toca HIT ni Golden; necesita @electric-sql/pglite,
  *                                                           en node_modules o en la carpeta de PGLITE_DIR)
@@ -326,6 +327,38 @@ const T = (id: string, nit: string, tipo: string, cat: string, ter: string, mont
       }
       if (!ids.length) ok(false, `${nombre}: la empresa no está en el espejo`);
     }
+    // Quién paga, de punta a punta: lo guardado (tablas) → lo leído (leerPagadores) → lo aplicado (el espejo). Solo lectura.
+    {
+      const { supabase } = await import('../src/lib/supabase/client');
+      const { leerPagadores } = await import('../src/lib/db/intermediarios');
+      const { nitComparable, nitEsPlaceholder } = await import('../src/lib/clientes/nit');
+      const sb = supabase()!;
+      const [{ data: fpG, error: e1 }, { data: paG, error: e2 }, { data: cliG }] = await Promise.all([
+        sb.from('facturacion_pagador').select('id_externo, cliente_id').eq('fuente', 'agenda').order('id_externo').range(0, 999),
+        sb.from('pagador_alias').select('empresa_id_externo, nombre_normalizado, cliente_id').order('empresa_id_externo').order('nombre_normalizado').range(0, 999),
+        sb.from('clientes').select('id, nit, activo').range(0, 9999),
+      ]);
+      const validos = new Set(((cliG ?? []) as { id: string; nit: string | null; activo: boolean | null }[]).filter(c => { const k = nitComparable(c.nit); return !!k && !nitEsPlaceholder(k) && c.activo !== false; }).map(c => c.id));
+      const fpV = ((fpG ?? []) as { id_externo: string; cliente_id: string }[]).filter(r => validos.has(r.cliente_id)), paV = ((paG ?? []) as { cliente_id: string }[]).filter(r => validos.has(r.cliente_id));
+      const lp = await leerPagadores();
+      console.log(`\n  Quién paga en Golden: ${(fpG ?? []).length} asignaciones y ${(paG ?? []).length} alias guardados (${fpV.length} y ${paV.length} con un cliente activo con NIT)`);
+      ok(!e1 && !e2 && (fpG ?? []).length < 1000 && (paG ?? []).length < 1000 && lp.deExpediente.size === fpV.length && lp.alias.size === paV.length && fpV.every(r => lp.deExpediente.has(r.id_externo)),
+        `leerPagadores devuelve TODO lo guardado: ${lp.deExpediente.size} asignaciones y ${lp.alias.size} alias`);
+      // Lo aplicado: ningún expediente de un intermediario de forma A que YA tiene quién paga sigue en «falta asignar».
+      const { data: ceA } = await sb.from('cliente_externo').select('empresa_id_externo').eq('fuente', 'agenda').eq('pagador_por_expediente', true).not('intermediario_id', 'is', null);
+      const empA = ((ceA ?? []) as { empresa_id_externo: string }[]).map(r => r.empresa_id_externo);
+      let enA = 0, conPagador = 0; const colgados: string[] = [], otroNit: string[] = [];
+      for (const id of empA) for (const e of await listarExpedientesLocal({ empresaIdExterno: id })) {
+        if (e.eliminado) continue; enA++;
+        const pg = I.resolverPagador({ id: e.idExterno, nombre: e.persona, empresa: { id } }, { pagadorDeExpediente: lp.deExpediente, pagadorAlias: lp.alias });
+        if (!pg) continue; conPagador++;
+        if (e.detalleTarifa === I.DETALLE_FALTA_PAGADOR) colgados.push(e.idExterno);
+        else if (e.nitResuelto && e.nitResuelto !== pg.nit) otroNit.push(e.idExterno);
+      }
+      console.log(`  ${empA.length} empresas de forma A · ${enA} expedientes · ${conPagador} con quién paga (asignado o por alias)`);
+      ok(colgados.length === 0, `aplicado: ningún expediente con quién paga sigue en «falta asignar quién paga»${colgados.length ? ` — ${colgados.length} colgados (id de la Agenda): ${colgados.slice(0, 20).join(', ')}` : ''}`);
+      ok(otroNit.length === 0, `aplicado: todo expediente con quién paga quedó resuelto al NIT de ese cliente${otroNit.length ? ` — ${otroNit.length} con otro NIT: ${otroNit.slice(0, 20).join(', ')}` : ''}`);
+    }
     const emp2 = new Map<string, { empresaIdExterno: string; empresaNombreExterno: string; expedientes: number; intermediarioId: string | null }>();
     for (const e of empresas) { const x = emp2.get(e.empresa_id_externo) ?? { empresaIdExterno: e.empresa_id_externo, empresaNombreExterno: e.empresa_nombre_externo ?? '', expedientes: 0, intermediarioId: null }; x.expedientes++; emp2.set(e.empresa_id_externo, x); }
     const sugG = I.sugerirPrefijos([...emp2.values()].filter(e => e.empresaIdExterno));
@@ -376,6 +409,9 @@ const T = (id: string, nit: string, tipo: string, cat: string, ter: string, mont
       const s = await A.aplicarSugerenciasPagador(EMP_A, ACTOR);
       const x1 = await leer('INTV-1');
       ok(s.ok && s.asignados === 1 && x1.estadoTarifa === 'resuelta' && x1.nitResuelto === NIT_V && x1.montoCalculado === 600 && !!x1.clienteId && (await leer('INTV-2')).estadoTarifa === 'cliente_sin_mapear', '«Aplicar sugerencias»: INTV-1 pasa al NIT del que paga con su tarifa; INTV-2 queda para asignar a mano');
+      const { leerPagadores } = await import('../src/lib/db/intermediarios');
+      const lp = await leerPagadores();
+      ok(lp.deExpediente.get('INTV-1')?.nit === NIT_V && lp.alias.get(I.claveAlias(EMP_A, 'INTV RINNAI GUATEMALA'))?.nit === NIT_V && !lp.deExpediente.has('INTV-2'), 'leerPagadores (la lectura que usan el sync, «Re-resolver» y la pantalla) devuelve la asignación recién guardada y su alias');
       const { data: fp } = await sb.from('facturacion_pagador').select('*').eq('id_externo', 'INTV-1').maybeSingle();
       ok((fp as { asignado_por?: string; asignado_en?: string } | null)?.asignado_por === ACTOR && !!(fp as { asignado_en?: string } | null)?.asignado_en, 'la asignación queda con quién y cuándo');
       const gN = await F.getGrupo(`n-${NIT_V}`);
@@ -392,6 +428,8 @@ const T = (id: string, nit: string, tipo: string, cat: string, ter: string, mont
         'una empresa nueva «INTVPREF/XYZ» queda etiquetada en el sync pero sin mapear a un cliente');
       const qp = await A.quitarPagador('INTV-1');
       ok(qp.ok && (await leer('INTV-1')).estadoTarifa === 'cliente_sin_mapear' && (await leer('INTV-3')).estadoTarifa === 'cliente_sin_mapear', 'quitar la asignación (y su alias) devuelve los expedientes a «falta asignar quién paga»');
+      const lp2 = await leerPagadores();
+      ok(!lp2.deExpediente.has('INTV-1') && !lp2.alias.has(I.claveAlias(EMP_A, 'INTV RINNAI GUATEMALA')), 'leerPagadores ya no devuelve la asignación quitada ni su alias');
     } catch (e) { ok(false, `error: ${e instanceof Error ? e.message : String(e)}`); }
     finally { await limpiar(); }
     const quedan = ((await sb.from('facturacion_expediente').select('id').like('id_externo', 'INTV-%')).data ?? []).length + ((await sb.from('intermediarios').select('id').like('nombre', 'INTV %')).data ?? []).length;
