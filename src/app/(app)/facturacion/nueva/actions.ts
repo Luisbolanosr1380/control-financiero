@@ -5,8 +5,6 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { createFactura } from '@/lib/db/facturas';
 import { uploadAttachment, ADJUNTO_FIELD_ID, ATTACHMENT_MIME_ACCEPTED, ATTACHMENT_MIME_PDF } from '@/lib/db/attachments';
-import { airtable, TABLES } from '@/lib/db/airtable';
-import { F } from '@/lib/db/mappers';
 
 export interface FacturaExisteResult {
   existe: boolean;
@@ -14,28 +12,33 @@ export interface FacturaExisteResult {
 }
 
 // Verificación puntual: ¿ya existe ese NO.FACTURA? (query filtrada, no trae todo)
+// 8-dic-2026: consultaba AIRTABLE (ya fuera de servicio) y la llamada quedaba colgada hasta el corte
+// de 300 s. Como las Server Actions de una misma pantalla corren en fila, «Guardar» esperaba detrás
+// de esta verificación: cada factura se grababa recién a los 5 minutos. Ahora lee Supabase, con un
+// tope de 8 s: si no responde, no bloquea (el guardia de createFactura igual rechaza duplicados).
 export async function checkFacturaExiste(noFactura: string): Promise<FacturaExisteResult> {
   await exigir('ver');
   const nf = (noFactura ?? '').trim();
-  if (!nf || !airtable) return { existe: false };
+  if (!nf) return { existe: false };
 
   try {
-    const esc = nf.replace(/"/g, '\\"');
-    const rows = await airtable(TABLES.FACTURAS)
-      .select({ filterByFormula: `{${F.NO_FACTURA}} = "${esc}"`, maxRecords: 50 })
-      .all();
+    const { supabase } = await import('@/lib/supabase/client');
+    const sb = supabase();
+    if (!sb) return { existe: false };
+    const consulta = sb.from('facturas_clientes')
+      .select('total, fecha_emision, estado, clientes(nombre_empresa, razon_social)')
+      .eq('no_factura', nf)
+      .limit(50);
+    const tope = new Promise<null>(resolve => setTimeout(() => resolve(null), 8000));
+    const r = await Promise.race([consulta, tope]);
+    if (!r || r.error || !r.data || r.data.length === 0) return { existe: false };
 
-    if (rows.length === 0) return { existe: false };
-
-    const total = rows.reduce((s, r) => s + Number(r.fields[F.TOTAL] ?? 0), 0);
-    const cliente = String(
-      (rows[0].fields[F.RAZON_SOCIAL] as string[] | undefined)?.[0] ??
-      (rows[0].fields[F.CLIENTE] as string[] | undefined)?.[0] ??
-      '—',
-    );
-    const fecha = String(rows[0].fields[F.FECHA_EMISION] ?? '');
-
-    return { existe: true, datos: { cliente, total, fecha, numLineas: rows.length } };
+    const filas = r.data as Array<{ total: number | string | null; fecha_emision: string | null; clientes: { nombre_empresa?: string | null; razon_social?: string | null } | Array<{ nombre_empresa?: string | null; razon_social?: string | null }> | null }>;
+    const total = filas.reduce((t, f) => t + Number(f.total ?? 0), 0);
+    const c = Array.isArray(filas[0].clientes) ? filas[0].clientes[0] : filas[0].clientes;
+    const cliente = String(c?.razon_social || c?.nombre_empresa || '—');
+    const fecha = String(filas[0].fecha_emision ?? '');
+    return { existe: true, datos: { cliente, total, fecha, numLineas: filas.length } };
   } catch {
     // Si la verificación falla, no bloqueamos al usuario (el guardia de createFactura protege igual)
     return { existe: false };
