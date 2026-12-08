@@ -15,6 +15,7 @@ import { usePuede } from '@/components/auth/permisos';
 import { HelpButton } from '@/components/ayuda/help-button';
 import { Q, formatDateDDMMYYYY } from '@/lib/utils';
 import { formatearFechaConHora } from '@/lib/utils/fechas';
+import { EditarEventoModal, esEditable } from '@/components/cobranza/editar-evento-modal';
 import { crearContactoCobroAction, desactivarContactoCobroAction, editarCondicionesCobroAction, editarContactoCobroAction, marcarSeguimientoHechoAction } from '@/app/(app)/cobranza/actions';
 import { BADGE_ESTADO_BASE, ETIQUETA_CANAL, ETIQUETA_ESTADO_BASE, ETIQUETA_FORMA_PAGO, ETIQUETA_MODIFICADOR, ETIQUETA_PROMESA, ETIQUETA_RESULTADO, ETIQUETA_ROL_CONTACTO, ETIQUETA_TIPO_EVENTO, FORMAS_PAGO, ROLES_CONTACTO, type FormaPago, type RolContacto, type TipoEvento } from '@/lib/cobranza/estado';
 import type { CondicionesCobro, ContactoCobro, EventoCobranza, FichaCobranza } from '@/lib/db/cobranza';
@@ -40,6 +41,7 @@ export function FichaCobranzaClient({ ficha, email }: { ficha: FichaCobranza; em
   const [enviandoEC, setEnviandoEC] = useState(false);   // 035: enviar estado de cuenta
   const [editandoCond, setEditandoCond] = useState(false);
   const [cond, setCond] = useState<CondicionesCobro>(c);
+  const [editandoEv, setEditandoEv] = useState<EventoCobranza | null>(null);
   const [contactoEdit, setContactoEdit] = useState<Partial<ContactoCobro> | null>(null);
   const [verInactivos, setVerInactivos] = useState(false);
   const [filtroTipo, setFiltroTipo] = useState<TipoEvento | 'todos'>('todos');
@@ -202,6 +204,7 @@ export function FichaCobranzaClient({ ficha, email }: { ficha: FichaCobranza; em
                 <div className="cell-mute" style={{ fontSize: 11.5 }}>{formatearFechaConHora(e.fecha)} · {ETIQUETA_TIPO_EVENTO[e.tipo]} · {e.origen === 'automatico' ? 'automático' : e.creadoPor}{e.facturas.length ? ` · ${e.facturas.join(', ')}` : ''}</div>
                 <div>{describirEvento(e)}</div>
                 {e.adjuntos.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>{e.adjuntos.map(a => <a key={a.id} className="btn btn-ghost" style={{ fontSize: 11, padding: '2px 6px' }} href={`/api/cobranza-adjunto/${a.id}`} target="_blank" rel="noopener" data-adjunto={a.id}><I.Paperclip size={11} /> {a.nombre}</a>)}</div>}
+                {puedeGestionar && esEditable(e) && <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: '2px 6px', marginTop: 4, marginRight: 4 }} onClick={() => setEditandoEv(e)} disabled={busy} data-accion="editar-evento">Editar</button>}
                 {puedeGestionar && e.tipo === 'gestion' && e.proximoSeguimiento && !e.seguimientoHechoEn && <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: '2px 6px', marginTop: 4 }} onClick={() => void correr(() => marcarSeguimientoHechoAction(e.id, f.clienteId), 'Seguimiento marcado como hecho')} disabled={busy} data-accion="seguimiento-hecho">Marcar seguimiento hecho</button>}
               </div>
             </div>
@@ -210,6 +213,7 @@ export function FichaCobranzaClient({ ficha, email }: { ficha: FichaCobranza; em
       </div>
 
       {enviandoEC && <EstadoCuentaEnviar clienteId={f.clienteId} clienteNombre={f.nombre} onClose={() => setEnviandoEC(false)} onListo={msg => { setEnviandoEC(false); toast.success(msg); router.refresh(); }} />}
+      {editandoEv && <EditarEventoModal evento={editandoEv} onClose={() => setEditandoEv(null)} onListo={() => { setEditandoEv(null); router.refresh(); }} />}
       {gestion && <GestionForm clienteId={f.clienteId} clienteNombre={f.nombre} contactos={activos} facturas={f.facturas.filter(x => !x.cedida).map(x => ({ noFactura: x.noFactura, saldo: x.saldo, diasVencidos: x.diasVencidos }))} facturasPre={gestion.facturas} onClose={() => setGestion(null)} onListo={msg => { setGestion(null); toast.success(msg); router.refresh(); }} />}
     </div>
   );
