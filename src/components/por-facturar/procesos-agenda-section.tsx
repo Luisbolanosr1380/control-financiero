@@ -29,6 +29,8 @@ export function ProcesosAgendaSection({ noFactura, procesos, nombresCC = {} }: {
           {nit && <Link href={`/por-facturar/${encodeURIComponent('n-' + nit)}`} style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Ver cliente en Por facturar →</Link>}
         </div>
       </div>
+      {/* 040: dato INTERNO (quién trajo el negocio). No va al PDF del detalle ni al link público. */}
+      {procesos.generadoPor ? <div className="card-pad" style={{ fontSize: 12.5, borderBottom: '1px solid var(--line-2)' }} data-observaciones-internas={procesos.generadoPor}><span className="cell-mute">Observaciones internas:</span> <strong>{procesos.generadoPor}</strong> <span className="cell-mute">· intermediario; no sale al cliente</span></div> : null}
       <table className="table">
         <thead><tr><th>Persona</th><th>Expediente</th><th>Prueba · resultado</th><th>Categoría</th><th>Territorio</th><th>Centro de costo</th><th className="num">Monto sin IVA</th></tr></thead>
         <tbody>

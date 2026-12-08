@@ -33,12 +33,16 @@ export interface FilaProduccion {
 }
 export interface FilaProduccionLinea extends FilaProduccion { linea: LineaNegocio }
 export interface FilaProduccionCliente extends FilaProduccion { nit_resuelto: string | null; empresa: string }
+/** 040: producción del mes que trajo un intermediario (solo para ver cuánto generó; no hay comisión). */
+export interface FilaProduccionIntermediario extends FilaProduccion { intermediario: string }
 
 export interface ProduccionMensual {
   desde: string; hasta: string; hoy: string;
   meses: FilaProduccion[];
   por_servicio: FilaProduccionLinea[];
   por_cliente: FilaProduccionCliente[];
+  /** 040: corte opcional por intermediario ([] si la base no tiene la 040 o ningún intermediario produjo en el rango). */
+  por_intermediario: FilaProduccionIntermediario[];
   /** Pruebas `cobra` sin fecha de resultado (no entran en ningún mes): qué tan completo es el dato. */
   sin_fecha: { n: number; q: number; sin_factura_n: number };
   por_fuente: { fuente: string; n: number }[];
@@ -66,6 +70,7 @@ export function parseProduccion(raw: unknown): ProduccionMensual {
     meses: arr('meses').map(fila),
     por_servicio: arr('por_servicio').map(x => ({ ...fila(x), linea: (String(x.linea ?? 'otros') as LineaNegocio) })),
     por_cliente: arr('por_cliente').map(x => ({ ...fila(x), nit_resuelto: x.nit_resuelto ? String(x.nit_resuelto) : null, empresa: String(x.empresa ?? '—') })),
+    por_intermediario: arr('por_intermediario').map(x => ({ ...fila(x), intermediario: String(x.intermediario ?? '') })).filter(x => x.intermediario),
     sin_fecha: { n: n(sf.n), q: n(sf.q), sin_factura_n: n(sf.sin_factura_n) },
     por_fuente: arr('por_fuente').map(x => ({ fuente: String(x.fuente ?? 'sin_fuente'), n: n(x.n) })),
     inconsistencias: n(r.inconsistencias),

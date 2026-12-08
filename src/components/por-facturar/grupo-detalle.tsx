@@ -36,6 +36,7 @@ import { ModalClienteForm } from '@/components/clientes/modal-cliente-form';
 import { buscarClientes } from '@/lib/clientes/buscar';
 import { etiquetaOpcionCliente } from './etiqueta-cliente';
 import type { Customer } from '@/lib/types';
+import { IntermediarioBanner, QuienPagaCelda, QuienPagaDialogo } from './quien-paga';
 
 interface Props { datos: GrupoDetalle; writeback: boolean; configurada: boolean; montoModo: 'con_iva' | 'sin_iva'; /** abrir "Generar tarifas" de entrada (llega de crear cliente + mapear) */ generarInicial?: boolean }
 
@@ -48,6 +49,12 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
   const searchParams = useSearchParams();
   const puede = usePuede();
   const puedeFacturar = puede('facturar_agenda');
+  // 040: empresa de forma A (intermediario): acá se asigna QUIÉN PAGA cada expediente; se factura desde el grupo de cada cliente.
+  const formaA = !!datos.intermediario;
+  const puedeSeleccionar = puedeFacturar && !formaA;
+  const [eligiendo, setEligiendo] = useState<ExpedienteLocal | null>(null);
+  const clientePorId = useMemo(() => new Map(datos.clientes.map(c => [c.id, c])), [datos.clientes]);
+  const viaNombres = useMemo(() => [...new Set(Object.values(datos.via ?? {}))], [datos.via]);
   // 028: los filtros arrancan desde la URL (search params) y se escriben ahí al cambiar: al volver atrás no se pierden.
   const inicial = useMemo(() => filtrosDesdeParams(k => searchParams.get(k)), [searchParams]);
   const [mes, setMes] = useState(inicial.mes ?? '');
@@ -122,7 +129,8 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
           <div style={{ fontSize: 12, marginBottom: 4 }}><Link href="/por-facturar" style={{ color: 'var(--ink-3)', textDecoration: 'none' }}>← Por facturar</Link></div>
           <h1 className="page-title">{datos.nombre || datos.nombreExterno || 'Cliente'}</h1>
           <div className="page-subtitle">
-            {datos.nit ? <><span className="num">NIT {datos.nit}</span>{datos.nombreExterno && datos.nombreExterno !== datos.nombre ? <> · en la Agenda: <strong>{datos.nombreExterno}</strong></> : null}</> : <>Empresa de la Agenda <strong>{datos.nombreExterno || datos.empresaIdExterno}</strong> · {datos.noFactura ? <span style={{ color: 'var(--ink-3)' }}>marcada como <strong>no se factura</strong> por este flujo</span> : <span style={{ color: 'var(--wine)' }}>sin mapear a un cliente de financiero</span>}</>}
+            {datos.nit ? <><span className="num">NIT {datos.nit}</span>{datos.nombreExterno && datos.nombreExterno !== datos.nombre ? <> · en la Agenda: <strong>{datos.nombreExterno}</strong></> : null}</> : formaA ? <span data-titulo-intermediario><strong>{datos.intermediario!.nombre}</strong> · Intermediario · {datos.intermediario!.porAsignar ? <span style={{ color: 'var(--wine)' }}><strong>{datos.intermediario!.porAsignar}</strong> por asignar quién paga</span> : 'todos con quién paga'}</span> : <>Empresa de la Agenda <strong>{datos.nombreExterno || datos.empresaIdExterno}</strong> · {datos.noFactura ? <span style={{ color: 'var(--ink-3)' }}>marcada como <strong>no se factura</strong> por este flujo</span> : <span style={{ color: 'var(--wine)' }}>sin mapear a un cliente de financiero</span>}</>}
+            {!formaA && viaNombres.length > 0 && <> · <span className="badge badge-outline" style={{ fontSize: 10.5 }} data-chip-via={viaNombres.join(', ')} title="Intermediario: trajo el negocio; no paga ni cobra comisión">vía {viaNombres.join(', ')}</span></>}
             {' '}· precios <strong>sin IVA</strong> del tarifario.
           </div>
         </div>
@@ -150,15 +158,16 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
         </div>
       ); })}
       {datos.arranque && <div className="card" role="status" data-arranque style={{ marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}>Este cliente se factura por este flujo <strong>desde el {datos.arranque.facturarDesde}</strong>: <strong>{datos.arranque.fuera}</strong> expediente{datos.arranque.fuera === 1 ? '' : 's'} con ingreso anterior quedan <strong>fuera de la cola</strong> (histórico ya cubierto, p. ej. por provisión). Siguen en la lista, atenuados y marcados &quot;antes del arranque&quot;, para conciliar.</div></div>}
-      {!datos.nit && !datos.noFactura && puedeFacturar && <MapearCliente datos={datos} />}
-      {!datos.nit && !datos.noFactura && !puedeFacturar && <div className="card" role="status" style={{ borderColor: 'var(--wine)', marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}>Esta empresa de la Agenda todavía no está mapeada a un cliente: un admin o contador tiene que mapearla antes de facturar.</div></div>}
+      {formaA && !datos.noFactura && <IntermediarioBanner datos={datos} puede={puedeFacturar} />}
+      {!datos.nit && !datos.noFactura && !formaA && puedeFacturar && <MapearCliente datos={datos} />}
+      {!datos.nit && !datos.noFactura && !formaA && !puedeFacturar && <div className="card" role="status" style={{ borderColor: 'var(--wine)', marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}>Esta empresa de la Agenda todavía no está mapeada a un cliente: un admin o contador tiene que mapearla antes de facturar.</div></div>}
 
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(6, 1fr)', marginBottom: 14 }}>
         <div className="kpi" data-kpi="listos"><div className="kpi-label">Cobrable ahora</div><div className="kpi-value">{listos.length}</div><div className="kpi-delta"><span className="vs">prueba{listos.length === 1 ? '' : 's'} con resultado y precio · {exps.filter(enCola).length} candidato{exps.filter(enCola).length === 1 ? '' : 's'} en cola{diferidas.length ? <> · <span className="badge badge-warn" style={{ fontSize: 10 }} data-kpi-diferidas={diferidas.length} title="El cliente pidió cobrarlas el próximo mes: 'Solo cobrable' las esconde hasta entonces">{diferidas.length} diferida{diferidas.length === 1 ? '' : 's'}</span></> : null}</span></div></div>
         <div className="kpi" data-kpi="pendientes" title="Pruebas que esperan resultado en la Agenda: se cobran cuando lo carguen"><div className="kpi-label">Pendiente de resultado</div><div className="kpi-value" style={{ color: 'var(--ink-3)' }}>{pendientes.length}</div><div className="kpi-delta"><span className="vs">{parciales ? `${parciales} candidato${parciales === 1 ? '' : 's'} con cobro parcial` : 'esperan a la Agenda'}</span></div></div>
         <div className="kpi" data-kpi="total"><div className="kpi-label">Total sin IVA</div><div className="kpi-value">{Q(totalListo)}</div><div className="kpi-delta"><span className="vs">con IVA {Q(totalListoConIva)}</span></div></div>
         <div className="kpi" data-kpi="sin-tarifa"><div className="kpi-label">Sin tarifa</div><div className="kpi-value" style={{ color: sinTarifa ? 'var(--burnt, #b5651d)' : undefined }}>{sinTarifa}</div><div className="kpi-delta"><span className="vs">{sinTarifa ? 'cargá la tarifa y se resuelve solo' : 'todas con precio'}</span></div></div>
-        <div className="kpi" data-kpi="sin-mapear"><div className="kpi-label">Cliente sin mapear</div><div className="kpi-value" style={{ color: sinMapear ? 'var(--wine)' : undefined }}>{sinMapear}</div><div className="kpi-delta"><span className="vs">{sinMapear ? 'mapeá la empresa' : 'mapeado'}</span></div></div>
+        <div className="kpi" data-kpi="sin-mapear"><div className="kpi-label">{formaA ? 'Falta quién paga' : 'Cliente sin mapear'}</div><div className="kpi-value" style={{ color: sinMapear ? 'var(--wine)' : undefined }}>{sinMapear}</div><div className="kpi-delta"><span className="vs">{formaA ? (sinMapear ? 'asigná quién paga' : 'todos asignados') : sinMapear ? 'mapeá la empresa' : 'mapeado'}</span></div></div>
         <div className="kpi" data-kpi="facturados"><div className="kpi-label">Facturados desde acá</div><div className="kpi-value">{facturados}</div><div className="kpi-delta"><span className="vs">{exps.filter(e => e.facturaId && e.writebackEstado && !['confirmado', 'omitido'].includes(e.writebackEstado)).length} sin confirmar en Agenda</span></div></div>
       </div>
 
@@ -185,18 +194,22 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
       {/* FIX OVERFLOW: la tabla desplaza dentro de la tarjeta (no la página); selección + persona fijas a la izquierda, factura a la derecha. */}
       <div className="card" style={{ marginBottom: sel.size ? 70 : 0 }}>
         <div className="table-scroll" data-tabla-expedientes>
-          <table className="table" style={{ '--col-persona-left': puedeFacturar ? '56px' : '0px' } as React.CSSProperties}>
+          <table className="table" style={{ '--col-persona-left': puedeSeleccionar ? '56px' : '0px' } as React.CSSProperties}>
             <thead><tr>
-              {puedeFacturar && <th className="col-sel"><input type="checkbox" checked={todosSel} onChange={toggleTodos} aria-label="Seleccionar todos los facturables visibles" disabled={facturablesVisibles.length === 0} /></th>}
-              <th className="col-persona">Persona</th><th>Ingreso</th><th>Prueba · estado</th><th title="Fecha en que la prueba tuvo resultado (producción). Pasá el cursor sobre la fecha para ver la fuente.">Terminó</th><th>Categoría</th><th>Territorio</th><th className="num col-precio">Precio sin IVA</th><th>Cobro en Agenda</th><th className="col-acciones">Factura</th>
+              {puedeSeleccionar && <th className="col-sel"><input type="checkbox" checked={todosSel} onChange={toggleTodos} aria-label="Seleccionar todos los facturables visibles" disabled={facturablesVisibles.length === 0} /></th>}
+              <th className="col-persona">{formaA ? 'Expediente (quien paga viene en el nombre)' : 'Persona'}</th>{formaA && <th data-col="quien-paga">Quién paga</th>}<th>Ingreso</th><th>Prueba · estado</th><th title="Fecha en que la prueba tuvo resultado (producción). Pasá el cursor sobre la fecha para ver la fuente.">Terminó</th><th>Categoría</th><th>Territorio</th><th className="num col-precio">Precio sin IVA</th><th>Cobro en Agenda</th><th className="col-acciones">Factura</th>
             </tr></thead>
             <tbody>
-              {filas.length === 0 && <tr><td colSpan={10} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>Ningún expediente con esos filtros.</td></tr>}
+              {filas.length === 0 && <tr><td colSpan={11} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>Ningún expediente con esos filtros.</td></tr>}
               {filas.flatMap(e => {
                 // 024: una fila por PRUEBA del candidato (✅ cobrada · 🟡 por cobrar · ⏳ pendiente · ⛔ no se cobra); sin pruebas calculadas → la fila del expediente como antes.
                 const pruebas = pruebasVisibles(e);
-                if (!pruebas.length) return [<FilaExpediente key={e.idExterno} e={e} p={null} primera puede={puedeFacturar} sel={false} onToggle={() => undefined} />];
-                return pruebas.map((p, i) => <FilaExpediente key={p.id} e={e} p={p} primera={i === 0} puede={puedeFacturar} sel={sel.has(p.id)} onToggle={() => toggle(p.id)} onPrecio={() => setAjustando({ e, p })} />);
+                // 040: en forma A cada fila lleva su «Quién paga» (asignado, sugerido o por elegir); en un grupo normal, el chip «vía …» del intermediario.
+                const sugId = datos.sugerenciasPagador?.[e.idExterno];
+                const quienPaga = formaA ? <QuienPagaCelda idExterno={e.idExterno} nombre={e.persona} pagador={datos.pagadores?.[e.idExterno]} sugerido={sugId ? clientePorId.get(sugId) : undefined} bloqueado={!!e.facturaId || e.eliminado || e.estadoTarifa.startsWith('excluido') || e.pruebas.some(x => !!x.facturaId || !!x.detalleId)} puede={puedeFacturar} onElegir={() => setEligiendo(e)} /> : undefined;
+                const via = formaA ? undefined : datos.via?.[e.empresaIdExterno];
+                if (!pruebas.length) return [<FilaExpediente key={e.idExterno} e={e} p={null} primera puede={puedeSeleccionar} sel={false} onToggle={() => undefined} quienPaga={quienPaga} conQuienPaga={formaA} via={via} />];
+                return pruebas.map((p, i) => <FilaExpediente key={p.id} e={e} p={p} primera={i === 0} puede={puedeSeleccionar} sel={sel.has(p.id)} onToggle={() => toggle(p.id)} onPrecio={formaA ? undefined : () => setAjustando({ e, p })} quienPaga={i === 0 ? quienPaga : undefined} conQuienPaga={formaA} via={via} />);
               })}
             </tbody>
           </table>
@@ -217,6 +230,14 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
         </div>
       )}
 
+      {eligiendo && (
+        <QuienPagaDialogo
+          idExterno={eligiendo.idExterno} nombre={eligiendo.persona} intermediario={datos.intermediario?.nombre ?? ''} clientes={datos.clientes}
+          sugerido={datos.sugerenciasPagador?.[eligiendo.idExterno] ? clientePorId.get(datos.sugerenciasPagador[eligiendo.idExterno]) : undefined}
+          actual={datos.pagadores?.[eligiendo.idExterno]}
+          onClose={() => setEligiendo(null)} onHecho={() => { setEligiendo(null); router.refresh(); }}
+        />
+      )}
       {ajustando && (
         <PrecioEspecialDialogo
           prueba={{ componenteId: ajustando.p.id, persona: ajustando.e.persona || ajustando.e.idExterno, servicio: resultadoLegible(ajustando.p.servicio, ajustando.p.estadoPrueba), montoTarifa: ajustando.p.montoCalculado ?? 0, actual: tienePrecioEspecial(ajustando.p) ? { monto: ajustando.p.montoAjustado!, motivo: ajustando.p.ajusteMotivo ?? '', cliente: !!ajustando.p.ajusteMotivoCliente } : null }}
@@ -250,7 +271,7 @@ function ServicioCell({ e }: { e: ExpedienteLocal }) {
   );
 }
 
-function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio }: { e: ExpedienteLocal; p: PruebaLocal | null; primera: boolean; puede: boolean; sel: boolean; onToggle: () => void; /** 037: abre el modal «Precio especial» de la prueba */ onPrecio?: () => void }) {
+function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, quienPaga, conQuienPaga = false, via }: { e: ExpedienteLocal; p: PruebaLocal | null; primera: boolean; puede: boolean; sel: boolean; onToggle: () => void; /** 037: abre el modal «Precio especial» de la prueba */ onPrecio?: () => void; /** 040: celda «Quién paga» (solo en una empresa de forma A) */ quienPaga?: React.ReactNode; conQuienPaga?: boolean; /** 040: intermediario que trajo el expediente */ via?: string }) {
   const esFacturable = p ? pruebaEnCola(p, e) && conPrecioEfectivo(p) : facturable(e);
   const cubierta = p?.cubiertaPor ?? null;   // 034: cubierta por un paquete prepagado: sin checkbox, en gris, fuera de los totales
   const estadoCobro = [e.statusCobroExterno, e.estatusPagoExterno].filter(Boolean).join(' · ') || 'sin estado';
@@ -266,9 +287,11 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio }: { e: 
       <td className="col-persona">
         {primera ? <>
           <span className="cell-strong cell-ellipsis" title={e.persona || e.idExterno}>{e.persona || '—'}</span>
+          {via && <span className="badge badge-outline" style={{ fontSize: 9.5 }} data-via={via} title={`Lo trajo ${via} (intermediario). Se factura a este cliente.`}>vía {via}</span>}
           <span className="cell-mute cell-ellipsis" style={{ fontSize: 11 }} title={`${e.puesto || e.idExterno}${e.statusProceso ? ` · ${e.statusProceso}` : ''}${e.solicitante ? ` · solicita ${e.solicitante}` : ''}`}>{e.puesto || e.idExterno}{e.statusProceso ? ` · ${e.statusProceso}` : ''}</span>
         </> : <span className="cell-mute" style={{ fontSize: 11 }}>└ mismo candidato</span>}
       </td>
+      {conQuienPaga && <td style={{ fontSize: 12, minWidth: 190, maxWidth: 260 }}>{quienPaga ?? null}</td>}
       <td className="num" style={{ fontSize: 12 }}>{primera ? e.fechaIngreso ?? '—' : ''}</td>
       <td className="col-servicio">
         {p ? <>
@@ -293,7 +316,7 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio }: { e: 
           ? (p.estadoTarifa === 'resuelta' && p.montoCalculado !== null
               ? <span className="cell-strong" title={p.detalleTarifa || undefined}>{tienePrecioEspecial(p) ? <PrecioEspecialMonto tarifa={p.montoCalculado} nuevo={montoEfectivo(p) ?? 0} motivo={p.ajusteMotivo ?? ''} cliente={!!p.ajusteMotivoCliente} /> : Q(p.montoCalculado)}{puede && onPrecio && p.situacion === 'cobra' && !p.facturaId && !p.cubiertaPor && !p.detalleId && p.montoCalculado > 0 && <PrecioEspecialBoton onClick={onPrecio} tiene={tienePrecioEspecial(p)} />}{p.aprobada === false && <span className="badge badge-warn" style={{ fontSize: 9, marginLeft: 4 }} title="La tarifa no está aprobada en el tarifario">no aprobada</span>}</span>
               : p.situacion === 'cobra'
-                ? <span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} title={p.detalleTarifa || undefined}>{ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>
+                ? <span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} title={p.detalleTarifa || undefined}>{conQuienPaga && p.estadoTarifa === 'cliente_sin_mapear' ? 'Falta quién paga' : ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>
                 : <span className="cell-mute" title={p.motivo}>—</span>)
           : (e.estadoTarifa === 'resuelta' && e.montoCalculado !== null
               ? <span className="cell-strong" title={e.detalleTarifa || undefined}>{Q(e.montoCalculado)}</span>

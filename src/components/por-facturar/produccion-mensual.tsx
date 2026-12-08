@@ -39,6 +39,8 @@ export function ProduccionMensualView({ datos, desde, hasta, disponible }: Props
   };
   const detLineas = (datos?.por_servicio ?? []).filter(x => x.mes === mesSel);
   const detClientes = (datos?.por_cliente ?? []).filter(x => x.mes === mesSel);
+  // 040: corte opcional por intermediario (cuánto generó cada uno en el mes; no hay comisión)
+  const detIntermediarios = (datos?.por_intermediario ?? []).filter(x => x.mes === mesSel);
   const fuentes = datos?.por_fuente ?? [];
   const totalFuentes = fuentes.reduce((s, f) => s + f.n, 0);
 
@@ -127,6 +129,16 @@ export function ProduccionMensualView({ datos, desde, hasta, disponible }: Props
               </tbody>
             </table>
           </div>
+          {detIntermediarios.length > 0 && (
+            <div className="table-scroll" style={{ marginTop: 8 }}>
+              <table className="table" data-tabla="por-intermediario">
+                <thead><tr><th title="Quién trajo el negocio. Solo para identificarlo: no hay comisión. Estas pruebas ya están contadas en las líneas y en los clientes.">Por intermediario</th><th className="num">Terminado</th><th className="num">Q sin IVA</th><th className="num">Sin tarifa</th><th className="num">Facturado</th><th className="num">Q facturado</th><th className="num">Cobrado</th><th className="num">Q cobrado</th><th className="num">Backlog</th><th className="num">Q backlog</th><th className="num">No se cobra</th></tr></thead>
+                <tbody>
+                  {detIntermediarios.map(x => <tr key={x.intermediario} data-intermediario={x.intermediario}><td><span className="cell-strong">{x.intermediario}</span> <span className="badge badge-outline" style={{ fontSize: 10 }}>Intermediario</span></td><td className="num">{x.terminado_n}</td><td className="num">{Q(x.terminado_q)}</td><td className="num">{x.sin_tarifa_n || '—'}</td><td className="num">{x.facturado_n || '—'}</td><td className="num">{x.facturado_q ? Q(x.facturado_q) : '—'}</td><td className="num">{x.cobrado_n || '—'}</td><td className="num">{x.cobrado_q ? Q(x.cobrado_q) : '—'}</td><td className="num">{x.backlog_n || '—'}</td><td className="num">{x.backlog_q ? Q(x.backlog_q) : '—'}</td><td className="num cell-mute">{x.no_cobra_n || '—'}</td></tr>)}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="table-scroll" style={{ marginTop: 8 }}>
             <table className="table" data-tabla="por-cliente">
               <thead><tr><th>Cliente</th><th className="num">Terminado</th><th className="num">Q sin IVA</th><th className="num">Sin tarifa</th><th className="num">Facturado</th><th className="num">Q facturado</th><th className="num">Cobrado</th><th className="num">Q cobrado</th><th className="num" title="034: cubiertas por un paquete prepagado (producidas a su precio unitario; no son backlog)">Cubiertas</th><th className="num">Backlog</th><th className="num">Q backlog</th><th className="num">Días</th><th className="num">No se cobra</th></tr></thead>

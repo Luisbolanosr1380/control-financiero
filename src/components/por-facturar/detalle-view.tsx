@@ -318,6 +318,8 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
         </div>
       </div>
       {d.notas && <div className="card" style={{ marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}><strong>Notas:</strong> {d.notas}</div></div>}
+      {/* 040: dato INTERNO (quién trajo el negocio). No va al PDF ni al link público. */}
+      {datos.generadoPor ? <div className="card" style={{ marginBottom: 14 }} data-observaciones-internas={datos.generadoPor}><div className="card-pad" style={{ fontSize: 13 }}><span className="cell-mute">Observaciones internas:</span> <strong>{datos.generadoPor}</strong> <span className="cell-mute">· intermediario; no sale al cliente ni en el PDF ni en el link</span></div></div> : null}
 
       {ajustesDetalle.length > 0 && (
         <div className="card" style={{ marginBottom: 14 }} data-historial-precios={ajustesDetalle.length}>

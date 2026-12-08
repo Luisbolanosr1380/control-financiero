@@ -36,6 +36,8 @@ import { aplicarPaquetes, listarPaquetes } from './paquetes';
 import { nitsDe, type Paquete } from '@/lib/paquetes/paquete';
 import { getCentrosCostoActivos, type CentroCosto } from './centros';
 import type { Customer } from '@/lib/types';
+import { calzaPrefijo, indicePagadores, resolverPagador, resumirIntermediarios, sugerirPagador, textoGeneradoPor, type ResumenIntermediario } from '@/lib/facturacion-agenda/intermediarios';
+import { filasIntermediarios, getIntermediarios, intermediarioPorEmpresa, leerPagadores } from './intermediarios';
 
 const FUENTE = FUENTE_AGENDA;
 
@@ -141,14 +143,16 @@ export async function facturacionAgendaDisponible(): Promise<boolean> {
 
 // ── Mapeo de clientes ───────────────────────────────────────────────────────
 
-interface MapeoRow { id: string; fuente: string; empresa_id_externo: string; empresa_nombre_externo: string | null; nit: string; cliente_id: string | null; activo: boolean; creado_por: string | null; no_factura?: boolean | null; motivo_no_factura?: string | null; updated_at?: string | null; /** 022 */ facturar_desde?: string | null }
-const rowToMapeo = (r: MapeoRow): ClienteExterno => ({ id: r.id, fuente: r.fuente, empresaIdExterno: r.empresa_id_externo, empresaNombreExterno: r.empresa_nombre_externo ?? '', nit: r.nit, clienteId: r.cliente_id, activo: !!r.activo, creadoPor: r.creado_por ?? '', noFactura: !!r.no_factura, motivoNoFactura: r.motivo_no_factura ?? '' , facturarDesde: r.facturar_desde ? String(r.facturar_desde).slice(0, 10) : null });
+interface MapeoRow { id: string; fuente: string; empresa_id_externo: string; empresa_nombre_externo: string | null; nit: string; cliente_id: string | null; activo: boolean; creado_por: string | null; no_factura?: boolean | null; motivo_no_factura?: string | null; updated_at?: string | null; /** 022 */ facturar_desde?: string | null; /** 040 */ intermediario_id?: string | null; pagador_por_expediente?: boolean | null }
+const rowToMapeo = (r: MapeoRow): ClienteExterno => ({ id: r.id, fuente: r.fuente, empresaIdExterno: r.empresa_id_externo, empresaNombreExterno: r.empresa_nombre_externo ?? '', nit: r.nit, clienteId: r.cliente_id, activo: !!r.activo, creadoPor: r.creado_por ?? '', noFactura: !!r.no_factura, motivoNoFactura: r.motivo_no_factura ?? '' , facturarDesde: r.facturar_desde ? String(r.facturar_desde).slice(0, 10) : null, intermediarioId: r.intermediario_id ?? null, pagadorPorExpediente: r.pagador_por_expediente === true });
 
 export async function getMapeos(): Promise<ClienteExterno[]> {
   try { return (await fetchAll<MapeoRow>('cliente_externo', { eq: { fuente: FUENTE } })).map(rowToMapeo); } catch { return []; }
 }
 
-export const nitPorEmpresa = (mapeos: readonly ClienteExterno[]): Map<string, string> => new Map(mapeos.filter(m => m.activo && m.nit && !m.noFactura).map(m => [m.empresaIdExterno, m.nit]));
+export const nitPorEmpresa = (mapeos: readonly ClienteExterno[]): Map<string, string> => new Map(mapeos.filter(m => m.activo && m.nit && !m.noFactura && !m.pagadorPorExpediente).map(m => [m.empresaIdExterno, m.nit]));   // 040: en forma A manda quién paga cada expediente
+/** 040: empresas de forma A (cada expediente lo paga una empresa distinta). No depende de `activo` ni del NIT de la fila. */
+export const formaAPorEmpresa = (mapeos: readonly ClienteExterno[]): Set<string> => new Set(mapeos.filter(m => m.pagadorPorExpediente && m.intermediarioId).map(m => m.empresaIdExterno));
 /** 022: empresa.id → fecha de arranque ('YYYY-MM-DD'). Vale aunque el mapeo esté inactivo o sin NIT (una empresa sin mapear también puede tener corte). */
 export const arranquePorEmpresa = (mapeos: readonly ClienteExterno[]): Map<string, string> => new Map(mapeos.filter(m => m.facturarDesde).map(m => [m.empresaIdExterno, m.facturarDesde!]));
 /** 022: anota `arranqueExcluido` en cada expediente según el corte de su empresa (no se guarda: se calcula al leer). */
@@ -160,10 +164,41 @@ export const anotarArranque = <T extends Pick<ExpedienteLocal, 'empresaIdExterno
 /** 018: empresas marcadas "no se factura" → motivo. */
 export const noFacturaPorEmpresa = (mapeos: readonly ClienteExterno[]): Map<string, string> => new Map(mapeos.filter(m => m.activo && m.noFactura).map(m => [m.empresaIdExterno, m.motivoNoFactura]));
 
-export interface Contexto extends ContextoPrecio { mapeos: ClienteExterno[]; clienteUuidPorEmpresa: Map<string, string> }
+export interface Contexto extends ContextoPrecio { mapeos: ClienteExterno[]; clienteUuidPorEmpresa: Map<string, string>; /** 040: prefijos de la Agenda de los intermediarios activos (una empresa nueva «WALMART/XYZ» queda etiquetada en el sync) */ prefijos: { prefijo: string; intermediarioId: string }[] }
 export async function cargarContexto(): Promise<Contexto> {
   const [tarifas, mapeos] = await Promise.all([getTarifario(), getMapeos()]);
-  return { tarifas, mapeos, nitPorEmpresa: nitPorEmpresa(mapeos), noFacturaEmpresas: noFacturaPorEmpresa(mapeos), clienteUuidPorEmpresa: new Map(mapeos.filter(m => m.activo && m.clienteId && !m.noFactura).map(m => [m.empresaIdExterno, m.clienteId!])) };
+  // 040: quién paga cada expediente de las empresas de forma A (solo se lee si hay alguna) y los prefijos de los intermediarios.
+  const formaA = formaAPorEmpresa(mapeos);
+  const [pagadores, intermediarios] = await Promise.all([formaA.size ? leerPagadores() : Promise.resolve(null), mapeos.some(m => m.intermediarioId) ? getIntermediarios() : Promise.resolve([])]);
+  return {
+    tarifas, mapeos, nitPorEmpresa: nitPorEmpresa(mapeos), noFacturaEmpresas: noFacturaPorEmpresa(mapeos),
+    clienteUuidPorEmpresa: new Map(mapeos.filter(m => m.activo && m.clienteId && !m.noFactura && !m.pagadorPorExpediente).map(m => [m.empresaIdExterno, m.clienteId!])),
+    pagadorPorExpediente: formaA, pagadorDeExpediente: pagadores?.deExpediente ?? new Map(), pagadorAlias: pagadores?.alias ?? new Map(),
+    prefijos: intermediarios.filter(i => i.activo && i.prefijoAgenda).map(i => ({ prefijo: i.prefijoAgenda!, intermediarioId: i.id })),
+  };
+}
+
+/**
+ * 040 · PREFIJO: una empresa NUEVA de la Agenda (sin fila en cliente_externo) cuyo nombre empieza con el prefijo de un
+ * intermediario («WALMART/XYZ») queda ligada a él. Solo pone la etiqueta: nit vacío, sin cliente → sigue «sin mapear».
+ * Nunca toca una fila existente (insert que ignora duplicados). Fail-soft: el sync no se cae por esto.
+ */
+async function etiquetarPorPrefijo(exps: readonly ExpedienteAgenda[], ctx: Contexto): Promise<void> {
+  if (!ctx.prefijos?.length) return;
+  const sb = supabase(); if (!sb) return;
+  const conocidas = new Set(ctx.mapeos.map(m => m.empresaIdExterno));
+  const nuevas = new Map<string, { nombre: string; intermediarioId: string }>();
+  for (const e of exps) {
+    const id = String(e?.empresa?.id ?? '').trim(), nombre = String(e?.empresa?.nombre ?? '').trim();
+    if (!id || conocidas.has(id) || nuevas.has(id)) continue;
+    const p = ctx.prefijos.find(x => calzaPrefijo(nombre, x.prefijo));
+    if (p) nuevas.set(id, { nombre, intermediarioId: p.intermediarioId });
+  }
+  if (!nuevas.size) return;
+  const filas = [...nuevas].map(([empresaId, v]) => ({ fuente: FUENTE, empresa_id_externo: empresaId, empresa_nombre_externo: v.nombre || null, nit: '', cliente_id: null, activo: false, creado_por: 'sync (prefijo)', intermediario_id: v.intermediarioId, pagador_por_expediente: false }));
+  const { error } = await sb.from('cliente_externo').upsert(filas, { onConflict: 'fuente,empresa_id_externo', ignoreDuplicates: true });
+  if (error) { console.error('etiquetarPorPrefijo:', error.message); return; }
+  for (const f of filas) ctx.mapeos.push({ id: '', fuente: FUENTE, empresaIdExterno: f.empresa_id_externo, empresaNombreExterno: f.empresa_nombre_externo ?? '', nit: '', clienteId: null, activo: false, creadoPor: f.creado_por, noFactura: false, motivoNoFactura: '', facturarDesde: null, intermediarioId: f.intermediario_id, pagadorPorExpediente: false });
 }
 
 export type MapeoResult = { ok: true; nit: string; clienteNombre: string; reclasificados: number } | { ok: false; error: string };
@@ -308,8 +343,10 @@ export async function procesarExpedientes(exps: readonly ExpedienteAgenda[], ctx
   for (const e of exps) {
     if (!e || typeof e !== 'object' || !e.id) continue;
     const c = clasificarExpediente(e, ctx, opts);
-    filas.push({ ...expedienteALocal(e, c), clienteId: ctx.clienteUuidPorEmpresa.get(String(e.empresa?.id ?? '')) ?? null, raw: e, pruebasCalc: c.pruebas });
+    // 040: en una empresa de forma A el cliente del expediente es el que paga (null mientras falte asignarlo).
+    filas.push({ ...expedienteALocal(e, c), clienteId: c.pagadorClienteId !== undefined ? c.pagadorClienteId : ctx.clienteUuidPorEmpresa.get(String(e.empresa?.id ?? '')) ?? null, raw: e, pruebasCalc: c.pruebas });
   }
+  if (filas.length) await etiquetarPorPrefijo(exps, ctx).catch(e => console.error('etiquetarPorPrefijo:', e instanceof Error ? e.message : String(e)));
   return filas.length ? upsertExpedientes(filas) : 0;
 }
 
@@ -318,7 +355,7 @@ export async function procesarExpedientes(exps: readonly ExpedienteAgenda[], ctx
  * (a partir del `raw` guardado). Así un "sin tarifa" se resuelve solo cuando el
  * CFO carga la tarifa, y un "cliente sin mapear" al mapear la empresa.
  */
-export async function reclasificar(filtro: { empresaIdExterno?: string; empresasIdExterno?: string[]; /** solo los expedientes ya resueltos a este NIT (tras tocar su tarifario) */ nit?: string } = {}, ctxDado?: Contexto): Promise<number> {
+export async function reclasificar(filtro: { empresaIdExterno?: string; empresasIdExterno?: string[]; /** 040: solo estos expedientes (al asignar quién paga) */ idsExternos?: string[]; /** solo los expedientes ya resueltos a este NIT (tras tocar su tarifario) */ nit?: string } = {}, ctxDado?: Contexto): Promise<number> {
   const sb = supabase(); if (!sb) return 0;
   const ctx = ctxDado ?? await cargarContexto();
   const rows = await paginar<{ id_externo: string; raw: ExpedienteAgenda | null; estado_tarifa: EstadoTarifa; monto_calculado: number | string | null; nit_resuelto: string | null; detalle_tarifa: string | null; pruebas_firma?: string | null }>(() => {
@@ -327,6 +364,7 @@ export async function reclasificar(filtro: { empresaIdExterno?: string; empresas
     if (filtro.empresaIdExterno) q = q.eq('empresa_id_externo', filtro.empresaIdExterno);
     if (filtro.empresasIdExterno) q = q.in('empresa_id_externo', filtro.empresasIdExterno);
     if (filtro.nit) q = q.eq('nit_resuelto', filtro.nit);
+    if (filtro.idsExternos) q = q.in('id_externo', filtro.idsExternos);
     return q;
   }, 'reclasificar');
   const cambiados: ExpedienteAgenda[] = [];
@@ -504,7 +542,7 @@ export interface ClienteSlim { id: string; name: string; nit: string; razonSocia
 const nombresAgendaPorNit = (mapeos: readonly ClienteExterno[]): Map<string, string[]> => {
   const m = new Map<string, string[]>();
   for (const x of mapeos) {
-    if (!x.activo || x.noFactura || !x.nit || !x.empresaNombreExterno) continue;
+    if (!x.activo || x.noFactura || !x.nit || !x.empresaNombreExterno || x.pagadorPorExpediente) continue;
     const l = m.get(x.nit) ?? []; if (!l.includes(x.empresaNombreExterno)) l.push(x.empresaNombreExterno); m.set(x.nit, l);
   }
   return m;
@@ -546,6 +584,8 @@ export interface VistaPorFacturar {
   detalles: Record<'borrador' | 'enviada' | 'con_observaciones' | 'aprobada' | 'facturada' | 'anulada', { n: number; total: number }>;
   /** true si los agregados vinieron de la RPC de la 017 (SQL); false = fallback con consultas livianas. */
   agregadoEnSql: boolean;
+  /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …»). [] sin la 040. */
+  intermediarios?: ResumenIntermediario[];
 }
 
 interface ConteoEstado { estado_tarifa: EstadoTarifa; total: number; en_cola: number; empresas_en_cola: number }
@@ -657,7 +697,7 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
   const sb = supabase();
   const vacio: VistaPorFacturar = { grupos: [], kpis: kpisPorFacturar([]), sync: null, total: 0, sinMapear: { expedientes: 0, empresas: 0 }, noFacturan: [], clientes: [], detalles: DETALLES_VACIOS(), agregadoEnSql: false };
   if (!sb) return vacio;
-  const [clientes, sync, mapeos, paquetesTodos] = await Promise.all([getClientes(), getSyncEstado(), getMapeos().catch(() => [] as ClienteExterno[]), listarPaquetes().catch(() => [] as Paquete[])]);
+  const [clientes, sync, mapeos, paquetesTodos, filasInt] = await Promise.all([getClientes(), getSyncEstado(), getMapeos().catch(() => [] as ClienteExterno[]), listarPaquetes().catch(() => [] as Paquete[]), filasIntermediarios().catch(() => null)]);
   const paquetesPorNit: Record<string, Paquete[]> = {};
   for (const pq of paquetesTodos) { if (pq.estado === 'cerrado') continue; for (const k of nitsDe(pq)) (paquetesPorNit[k] ??= []).push(pq); }   // 036: el paquete compartido aparece en cada NIT que lo usa
   let r: ResumenRpc | null = null; let enSql = false;
@@ -705,15 +745,19 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
     clientesSinMapear: Number(c('cliente_sin_mapear')?.empresas_en_cola ?? 0),
     pendientes: Number(r.pendientes ?? 0), pendientesExpedientes: Number(r.pendientes_expedientes ?? 0), parciales: Number(r.parciales ?? 0),
   };
+  // 040: lo que falta en una empresa de forma A no es «cliente sin mapear»: es «falta asignar quién paga» y se atiende en «Intermediarios».
+  const porAsignar = (filasInt ?? []).filter(f => f.pagadorPorExpediente && !f.nit);
+  kpis.sinMapear = Math.max(0, kpis.sinMapear - porAsignar.reduce((s, f) => s + f.pruebas, 0));
+  kpis.clientesSinMapear = Math.max(0, kpis.clientesSinMapear - new Set(porAsignar.map(f => f.empresaIdExterno)).size);
   const noFacturan: EmpresaNoFactura[] = (r.no_facturan ?? []).map(n => ({ empresaIdExterno: n.empresa_id_externo, empresaNombreExterno: n.empresa_nombre_externo ?? '', motivo: n.motivo_no_factura ?? '', expedientes: Number(n.expedientes ?? 0), marcadoPor: n.creado_por ?? '', marcadoEn: n.updated_at ?? null }));
   const agenda = nombresAgendaPorNit(mapeos);
   const clientesSlim: ClienteSlim[] = clientes.filter(c => c.activo !== false).map(c => slimDe(c, agenda));
   const detalles = DETALLES_VACIOS();
   for (const d of r.detalles ?? []) { const k = d.estado as keyof typeof detalles; if (detalles[k]) detalles[k] = { n: Number(d.n), total: Number(d.total) }; }
-  return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit };
+  return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit, intermediarios: resumirIntermediarios(filasInt ?? []) };
 }
 
-export interface EmpresaSinMapear { empresaIdExterno: string; empresaNombreExterno: string; expedientes: number; fechaMasAntigua: string | null; fechaMasReciente: string | null }
+export interface EmpresaSinMapear { empresaIdExterno: string; empresaNombreExterno: string; expedientes: number; fechaMasAntigua: string | null; fechaMasReciente: string | null; /** 040: etiqueta del intermediario (forma B: etiquetada pero todavía sin mapear) */ intermediario?: string | null }
 export interface PaginaSinMapear { filas: EmpresaSinMapear[]; totalEmpresas: number; totalExpedientes: number; limite: number; desde: number; agregadoEnSql: boolean }
 
 /** Empresas de la Agenda sin mapear (en cola), agregadas por empresa, con búsqueda y paginación. On demand. */
@@ -726,23 +770,25 @@ export async function empresasSinMapear(opts: { q?: string; limite?: number; des
   if (!opts.sinRpc) {
     const { data, error } = await sb.rpc('facturacion_agenda_sin_mapear', { p_fuente: FUENTE, p_q: q, p_limit: limite, p_offset: desde });
     if (!error && data) {
-      const d = data as { total_empresas: number; total_expedientes: number; filas: { empresa_id_externo: string; empresa_nombre_externo: string | null; expedientes: number; fecha_mas_antigua: string | null; fecha_mas_reciente: string | null }[] };
-      return { filas: (d.filas ?? []).map(f => ({ empresaIdExterno: f.empresa_id_externo, empresaNombreExterno: f.empresa_nombre_externo ?? '', expedientes: Number(f.expedientes), fechaMasAntigua: f.fecha_mas_antigua, fechaMasReciente: f.fecha_mas_reciente })), totalEmpresas: Number(d.total_empresas ?? 0), totalExpedientes: Number(d.total_expedientes ?? 0), limite, desde, agregadoEnSql: true };
+      const d = data as { total_empresas: number; total_expedientes: number; filas: { empresa_id_externo: string; empresa_nombre_externo: string | null; expedientes: number; fecha_mas_antigua: string | null; fecha_mas_reciente: string | null; intermediario?: string | null }[] };
+      return { filas: (d.filas ?? []).map(f => ({ empresaIdExterno: f.empresa_id_externo, empresaNombreExterno: f.empresa_nombre_externo ?? '', expedientes: Number(f.expedientes), fechaMasAntigua: f.fecha_mas_antigua, fechaMasReciente: f.fecha_mas_reciente, intermediario: f.intermediario ?? null })), totalEmpresas: Number(d.total_empresas ?? 0), totalExpedientes: Number(d.total_expedientes ?? 0), limite, desde, agregadoEnSql: true };
     }
     if (error && !rpcNoExiste(error)) console.error('facturacion_agenda_sin_mapear:', error.message);
   }
   // Fallback sin la RPC: las pruebas 'cobra' sin mapear con su expediente, agregadas en memoria por empresa (misma regla de cola; 022: respeta el corte).
-  const arranque = arranquePorEmpresa(await getMapeos());
+  const mapeosFb = await getMapeos();
+  const arranque = arranquePorEmpresa(mapeosFb), formaA = formaAPorEmpresa(mapeosFb);
   const { cobroPendiente } = await import('@/lib/facturacion-agenda/mapeo');
   let comps: CompJoin[] = [];
   try { comps = await paginar<CompJoin>(() => sb.from('facturacion_componente').select(`id, expediente_id, servicio, situacion, estado_tarifa, monto_calculado, detalle_id, factura_id, ${EXP_EMBED}`).eq('fuente', FUENTE).eq('situacion', 'cobra').eq('estado_tarifa', 'cliente_sin_mapear').is('factura_id', null).is('detalle_id', null).eq('facturacion_expediente.eliminado', false).order('id'), 'sin mapear (pruebas)'); } catch { /* sin la 024 */ }
   const vistos = new Set<string>();
-  const rows = comps.filter(c => { const e = c.facturacion_expediente; const d = arranque.get(e.empresa_id_externo ?? ''); return cobroPendiente(e.status_cobro_externo, e.estatus_pago_externo) && !(d && antesDelArranque(e.fecha_ingreso, d)) && (servicioPorEstado(c.servicio) || (e.terminado && !e.cancelado)); })
+  const rows = comps.filter(c => { const e = c.facturacion_expediente; const d = arranque.get(e.empresa_id_externo ?? ''); return !formaA.has(e.empresa_id_externo ?? '') && cobroPendiente(e.status_cobro_externo, e.estatus_pago_externo) && !(d && antesDelArranque(e.fecha_ingreso, d)) && (servicioPorEstado(c.servicio) || (e.terminado && !e.cancelado)); })
     .filter(c => !vistos.has(c.expediente_id) && vistos.add(c.expediente_id)).map(c => c.facturacion_expediente);
+  const viaFb = await intermediarioPorEmpresa([...new Set(rows.map(r => r.empresa_id_externo ?? ''))]).catch(() => new Map<string, string>());   // 040: la misma etiqueta que da la RPC
   const emp = new Map<string, EmpresaSinMapear>();
   for (const r of rows) {
     const k = r.empresa_id_externo ?? '';
-    const e = emp.get(k) ?? { empresaIdExterno: k, empresaNombreExterno: r.empresa_nombre_externo ?? '', expedientes: 0, fechaMasAntigua: null, fechaMasReciente: null };
+    const e = emp.get(k) ?? { empresaIdExterno: k, empresaNombreExterno: r.empresa_nombre_externo ?? '', expedientes: 0, fechaMasAntigua: null, fechaMasReciente: null, intermediario: viaFb.get(k) ?? null };
     e.expedientes++; if (!e.empresaNombreExterno && r.empresa_nombre_externo) e.empresaNombreExterno = r.empresa_nombre_externo;
     if (r.fecha_ingreso) { if (!e.fechaMasAntigua || r.fecha_ingreso < e.fechaMasAntigua) e.fechaMasAntigua = r.fecha_ingreso; if (!e.fechaMasReciente || r.fecha_ingreso > e.fechaMasReciente) e.fechaMasReciente = r.fecha_ingreso; }
     emp.set(k, e);
@@ -761,6 +807,14 @@ export interface GrupoDetalle {
   arranque: { facturarDesde: string; fuera: number } | null;
   /** 034: paquetes prepagados del cliente (sin los cerrados): banner con remanente y etiqueta «Cubierta por». */
   paquetes: Paquete[];
+  /** 040: la empresa (clave `e-…`) es un intermediario de forma A: cada expediente lo paga una empresa distinta. */
+  intermediario?: { nombre: string; porAsignar: number } | null;
+  /** 040 (forma A): id del expediente → cliente que paga y de dónde salió (asignado a mano o recordado por alias). */
+  pagadores?: Record<string, { clienteAppId: string; nombre: string; nit: string; por: 'asignado' | 'alias' }>;
+  /** 040 (forma A): id del expediente → id de app del cliente SUGERIDO (su nombre coincide con la razón social o el nombre de un cliente). */
+  sugerenciasPagador?: Record<string, string>;
+  /** 040: empresa.id de la Agenda → nombre del intermediario que trajo el negocio (chip «vía …»). */
+  via?: Record<string, string>;
 }
 
 export async function getGrupo(clave: string): Promise<GrupoDetalle | null> {
@@ -769,6 +823,28 @@ export async function getGrupo(clave: string): Promise<GrupoDetalle | null> {
   if (!exps.length) return null;
   const [clientes, centros, mapeos, paquetes] = await Promise.all([getClientes(), getCentrosCostoActivos(), getMapeos(), p.tipo === 'nit' ? listarPaquetes(p.nit).then(l => l.filter(x => x.estado !== 'cerrado')) : Promise.resolve([] as Paquete[])]);
   const marca = mapeos.find(m => m.activo && m.noFactura && m.empresaIdExterno === exps[0].empresaIdExterno);
+  // 040: etiqueta del intermediario por empresa y, si la empresa es de forma A, quién paga cada expediente + sugerencias por nombre.
+  const viaMap = await intermediarioPorEmpresa(exps.map(e => e.empresaIdExterno)).catch(() => new Map<string, string>());
+  const mapeoA = p.tipo === 'ext' ? mapeos.find(m => m.empresaIdExterno === p.empresaId && m.pagadorPorExpediente && m.intermediarioId) : undefined;
+  let intermediario: GrupoDetalle['intermediario'] = null; const pagadores: NonNullable<GrupoDetalle['pagadores']> = {}; const sugerenciasPagador: Record<string, string> = {};
+  if (mapeoA) {
+    const pag = await leerPagadores();
+    const ctxPag = { pagadorDeExpediente: pag.deExpediente, pagadorAlias: pag.alias };
+    const porNit = new Map<string, Customer>();
+    for (const c of clientes) { const k = nitComparable(c.nit); if (k && !nitEsPlaceholder(k) && c.activo !== false && !porNit.has(k)) porNit.set(k, c); }
+    const indice = indicePagadores(clientes.filter(c => c.activo !== false));
+    let porAsignar = 0;
+    for (const e of exps) {
+      const r = resolverPagador({ id: e.idExterno, nombre: e.persona, empresa: { id: e.empresaIdExterno } }, ctxPag);
+      const c = r ? porNit.get(r.nit) : undefined;
+      if (r && c) { pagadores[e.idExterno] = { clienteAppId: c.id, nombre: c.name, nit: r.nit, por: r.por }; continue; }
+      if (e.eliminado || e.facturaId || e.estadoTarifa.startsWith('excluido')) continue;
+      porAsignar++;
+      const s = sugerirPagador(e.persona, indice);
+      if (s) sugerenciasPagador[e.idExterno] = s.id;
+    }
+    intermediario = { nombre: viaMap.get(mapeoA.empresaIdExterno) ?? exps[0].empresaNombreExterno, porAsignar };
+  }
   const agenda = nombresAgendaPorNit(mapeos);
   const slim = (c: Customer): ClienteSlim => slimDe(c, agenda);
   const activos = clientes.filter(c => c.activo !== false);
@@ -802,6 +878,7 @@ export async function getGrupo(clave: string): Promise<GrupoDetalle | null> {
     clave, nit: p.tipo === 'nit' ? p.nit : null, empresaIdExterno: exps[0].empresaIdExterno, nombre: grupo?.nombre ?? cliente?.name ?? nombreExterno, nombreExterno,
     grupo, expedientes: exps, cliente, sugerencias, clientes: activos.map(slim), centros,
     noFactura: marca ? { motivo: marca.motivoNoFactura, marcadoPor: marca.creadoPor } : null,
+    intermediario, pagadores, sugerenciasPagador, via: Object.fromEntries(viaMap),
     paquetes,
     arranque: (() => {
       const empresas = new Set(exps.map(e => e.empresaIdExterno));
@@ -874,8 +951,9 @@ export async function emitirFacturaAgenda(input: EmitirInput, actor: string, opt
   const nit = exps[0].nitResuelto;
 
   // Cliente de financiero: el del mapeo (uuid) o el activo con ese NIT.
-  const mapeo = (await getMapeos()).find(m => m.activo && m.empresaIdExterno === exps[0].empresaIdExterno);
-  let clienteUuid = mapeo?.clienteId ?? null;
+  // 040: en una empresa de forma A el cliente es el que paga el expediente (ya guardado en su cliente_id), nunca el de la empresa.
+  const mapeo = (await getMapeos()).find(m => m.activo && !m.pagadorPorExpediente && m.empresaIdExterno === exps[0].empresaIdExterno);
+  let clienteUuid = mapeo?.clienteId ?? (exps.every(e => e.clienteId && e.clienteId === exps[0].clienteId) ? exps[0].clienteId : null);
   if (!clienteUuid) {
     const c = (await getClientes()).find(x => x.activo !== false && nitComparable(x.nit) === nit);
     if (!c) return { ok: false, error: `El NIT ${nit} no tiene un cliente activo en financiero.` };
@@ -1110,9 +1188,15 @@ export async function notificarCobroAgenda(noFactura: string, actor: string, opt
 
 // ── Detalle de factura ──────────────────────────────────────────────────────
 
+/** 040: «Generado por: Cibus» para un grupo de expedientes (los intermediarios de sus empresas). Dato interno: nunca va al PDF ni al link. */
+export async function generadoPorDe(exps: readonly Pick<ExpedienteLocal, 'empresaIdExterno'>[]): Promise<string> {
+  const via = await intermediarioPorEmpresa(exps.map(e => e.empresaIdExterno)).catch(() => new Map<string, string>());
+  return textoGeneradoPor([...new Set(exps.map(e => via.get(e.empresaIdExterno)).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, 'es')));
+}
+
 interface DetRow { id: string; no_factura: string; id_externo: string; tipo_prueba: string | null; categoria: string | null; territorio: string | null; monto: number | string; centro_costo_id: string | null; persona: string | null; componente_id?: string | null; resultado?: string | null }
 
-export interface ProcesosDeFactura { detalle: DetalleFacturaExpediente[]; expedientes: ExpedienteLocal[]; subtotal: number; writeback: { confirmados: number; pendientes: number; conflictos: number; errores: number; omitidos: number; /** 024: expedientes con otra prueba por cobrar */ parciales: number }; /** 019: el detalle de facturación (pre-liquidación) del que salió, para "Imprimir detalle". */ detalleFacturacion: { id: string; correlativo: string; aprobadoPor: string; aprobadaEn: string | null } | null }
+export interface ProcesosDeFactura { detalle: DetalleFacturaExpediente[]; expedientes: ExpedienteLocal[]; subtotal: number; writeback: { confirmados: number; pendientes: number; conflictos: number; errores: number; omitidos: number; /** 024: expedientes con otra prueba por cobrar */ parciales: number }; /** 019: el detalle de facturación (pre-liquidación) del que salió, para "Imprimir detalle". */ detalleFacturacion: { id: string; correlativo: string; aprobadoPor: string; aprobadaEn: string | null } | null; /** 040: observación INTERNA «Generado por: Cibus» (intermediarios de los expedientes). No sale al cliente. '' si no hay. */ generadoPor?: string }
 
 /** Qué procesos de la Agenda cubre una factura de financiero (vacío si no viene de la Agenda o falta la 016). */
 export async function procesosDeFactura(noFactura: string): Promise<ProcesosDeFactura | null> {
@@ -1129,7 +1213,8 @@ export async function procesosDeFactura(noFactura: string): Promise<ProcesosDeFa
     for (const e of exps) { if (e.writebackEstado === 'confirmado') wb.confirmados++; else if (e.writebackEstado === 'conflicto') wb.conflictos++; else if (e.writebackEstado === 'error') wb.errores++; else if (e.writebackEstado === 'omitido') wb.omitidos++; else if (e.writebackEstado === 'parcial') wb.parciales++; else wb.pendientes++; }
     let detalleFacturacion: ProcesosDeFactura['detalleFacturacion'] = null;
     try { const { data } = await supabase()!.from('detalle_facturacion').select('id, correlativo, aprobado_por, aprobada_en').eq('no_factura', nf).maybeSingle(); const d = data as { id: string; correlativo: string; aprobado_por: string | null; aprobada_en: string | null } | null; if (d) detalleFacturacion = { id: d.id, correlativo: d.correlativo, aprobadoPor: d.aprobado_por ?? '', aprobadaEn: d.aprobada_en }; } catch { /* sin la 019 */ }
-    return { detalle, expedientes: exps, subtotal: Math.round(detalle.reduce((s, d) => s + d.monto, 0) * 100) / 100, writeback: wb, detalleFacturacion };
+    const generadoPor = await generadoPorDe(exps);
+    return { detalle, expedientes: exps, subtotal: Math.round(detalle.reduce((s, d) => s + d.monto, 0) * 100) / 100, writeback: wb, detalleFacturacion, generadoPor };
   } catch { return null; }
 }
 
