@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { I } from '@/components/common/icons';
 import { Q, formatDate } from '@/lib/utils';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
-import { crearFacturaAction, checkFacturaExiste } from '@/app/(app)/facturacion/nueva/actions';
+import { crearFacturaAction, checkFacturaExiste, prepararAdjuntoFacturaAction, confirmarAdjuntoFacturaAction } from '@/app/(app)/facturacion/nueva/actions';
 import type { Customer } from '@/lib/types';
 import type { CentroCosto } from '@/lib/db/centros';
 import { ModalClienteForm } from '@/components/clientes/modal-cliente-form';
@@ -136,13 +136,27 @@ export function NuevaFacturaClient({ clientes, centros }: Props) {
       })),
       etiquetas,
     }));
-    if (pdf) fd.append('pdf', pdf, pdf.name);
-
-    const res = await crearFacturaAction(fd);
+    // El PDF NO va en el FormData (dejaba la función esperando hasta el corte de 300 s):
+    // primero se graba la factura y después el PDF sube directo a Storage.
+    let res: Awaited<ReturnType<typeof crearFacturaAction>>;
+    try {
+      res = await crearFacturaAction(fd);
+    } catch {
+      setPending(false);
+      toast.error('No se pudo guardar. Revisá en Facturación si la factura quedó registrada antes de reintentar.');
+      return;
+    }
+    let pdfOk = false;
+    let pdfFallo = '';
+    if (res.ok && pdf && res.recordIdPrincipal) {
+      pdfFallo = await subirPdfDirecto(res.recordIdPrincipal, pdf);
+      pdfOk = !pdfFallo;
+    }
     setPending(false);
     if (res.ok) {
-      if (res.aviso) toast.warning(res.aviso);
-      else toast.success(`Factura ${res.noFactura} registrada · ${res.recordsCreados} línea(s)${res.pdfAdjuntado ? ' · PDF adjunto' : ''}`);
+      if (pdfFallo) toast.warning(`Factura ${res.noFactura} registrada, pero el PDF no se adjuntó (${pdfFallo}). Adjuntalo desde el detalle de la factura.`);
+      else if (res.aviso) toast.warning(res.aviso);
+      else toast.success(`Factura ${res.noFactura} registrada · ${res.recordsCreados} línea(s)${pdfOk ? ' · PDF adjunto' : ''}`);
       router.push('/facturacion');
       router.refresh();
     } else if (res.duplicado) {
@@ -436,3 +450,29 @@ function Total({ label, value, strong }: { label: string; value: number; strong?
     </div>
   );
 }
+
+/** Sube el PDF directo a Storage con una URL firmada y lo liga a la factura. Devuelve '' si salió bien, o el motivo. */
+async function subirPdfDirecto(recordId: string, file: File): Promise<string> {
+  try {
+    const tipo = file.type || 'application/pdf';
+    const prep = await prepararAdjuntoFacturaAction(recordId, file.name || 'factura.pdf', tipo);
+    if (!prep.ok) return prep.error;
+    const ctrl = new AbortController();
+    const corte = setTimeout(() => ctrl.abort(), 90_000);
+    let resp: Response;
+    try {
+      resp = await fetch(prep.signedUrl, {
+        method: 'PUT',
+        headers: { 'content-type': tipo, 'x-upsert': 'true', 'cache-control': 'max-age=3600' },
+        body: file,
+        signal: ctrl.signal,
+      });
+    } finally { clearTimeout(corte); }
+    if (!resp.ok) return `almacenamiento respondió ${resp.status}`;
+    const conf = await confirmarAdjuntoFacturaAction(recordId, prep.path, prep.nombre);
+    return conf.ok ? '' : conf.error;
+  } catch (e) {
+    return e instanceof Error && e.name === 'AbortError' ? 'la subida tardó demasiado' : 'error de red';
+  }
+}
+

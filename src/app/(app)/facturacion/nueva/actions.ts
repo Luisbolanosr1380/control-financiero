@@ -56,7 +56,7 @@ const schema = z.object({
 });
 
 export type CrearFacturaResult =
-  | { ok: true; noFactura: string; recordsCreados: number; pdfAdjuntado: boolean; aviso?: string }
+  | { ok: true; noFactura: string; recordsCreados: number; pdfAdjuntado: boolean; aviso?: string; recordIdPrincipal?: string }
   | { ok: false; error: string; duplicado?: boolean };
 
 export async function crearFacturaAction(formData: FormData): Promise<CrearFacturaResult> {
@@ -106,18 +106,62 @@ export async function crearFacturaAction(formData: FormData): Promise<CrearFactu
       // MÓVIL: el adjunto puede ser la foto de la factura (JPG/PNG/WebP), no solo el PDF.
       const tipo = (ATTACHMENT_MIME_ACCEPTED as readonly string[]).includes(pdf.type) ? pdf.type : ATTACHMENT_MIME_PDF;
       await uploadAttachment(creada.recordIdPrincipal, ADJUNTO_FIELD_ID, pdf.name || 'factura.pdf', tipo, buf);
-      return { ok: true, noFactura: creada.noFactura, recordsCreados: creada.recordsCreados, pdfAdjuntado: true, aviso: avisoEtiquetas || undefined };
+      return { ok: true, noFactura: creada.noFactura, recordsCreados: creada.recordsCreados, recordIdPrincipal: creada.recordIdPrincipal, pdfAdjuntado: true, aviso: avisoEtiquetas || undefined };
     } catch (err) {
       console.error('Error adjuntando PDF a la factura:', err);
       return {
         ok: true,
         noFactura: creada.noFactura,
         recordsCreados: creada.recordsCreados,
+        recordIdPrincipal: creada.recordIdPrincipal,
         pdfAdjuntado: false,
         aviso: 'Factura registrada, pero el PDF no se pudo adjuntar (podés reintentar más tarde).',
       };
     }
   }
 
-  return { ok: true, noFactura: creada.noFactura, recordsCreados: creada.recordsCreados, pdfAdjuntado: false, aviso: avisoEtiquetas || undefined };
+  return { ok: true, noFactura: creada.noFactura, recordsCreados: creada.recordsCreados, recordIdPrincipal: creada.recordIdPrincipal, pdfAdjuntado: false, aviso: avisoEtiquetas || undefined };
 }
+
+// ── PDF de la factura: subida directa desde el navegador (8-dic-2026) ──────────────────────────
+// El PDF ya no viaja dentro de crearFacturaAction: con el archivo en el FormData la función se
+// quedaba esperando el cuerpo hasta el corte de 300 s (la factura se grababa recién al final).
+// Ahora: 1) crearFacturaAction sin PDF · 2) prepararAdjuntoFacturaAction da una URL firmada ·
+// 3) el navegador sube el archivo a Storage · 4) confirmarAdjuntoFacturaAction lo liga a la factura.
+
+export async function prepararAdjuntoFacturaAction(recordId: string, filename: string, contentType: string):
+  Promise<{ ok: true; signedUrl: string; path: string; nombre: string } | { ok: false; error: string }> {
+  const permiso = await autorizar('emitir_factura');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(recordId ?? '')) return { ok: false, error: 'Factura inválida.' };
+  if (!(ATTACHMENT_MIME_ACCEPTED as readonly string[]).includes(contentType)) return { ok: false, error: 'Tipo de archivo no permitido.' };
+  try {
+    const { prepararSubidaFirmada } = await import('@/lib/supabase/storage');
+    const r = await prepararSubidaFirmada({ carpeta: 'facturas', recordAppId: recordId, filename: filename || 'factura.pdf' });
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function confirmarAdjuntoFacturaAction(recordId: string, path: string, nombre: string):
+  Promise<{ ok: true } | { ok: false; error: string }> {
+  const permiso = await autorizar('emitir_factura');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  // Solo se acepta un archivo dentro de la carpeta de ESA factura.
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(recordId ?? '') || !path?.startsWith(`facturas/${recordId}/`) || path.includes('..')) {
+    return { ok: false, error: 'Ruta de adjunto inválida.' };
+  }
+  try {
+    const { urlPublicaAdjuntoSiExiste } = await import('@/lib/supabase/storage');
+    const url = await urlPublicaAdjuntoSiExiste(path);
+    if (!url) return { ok: false, error: 'El archivo no llegó al almacenamiento.' };
+    const { actualizarPorAppId } = await import('@/lib/supabase/writes');
+    await actualizarPorAppId('facturas_clientes', recordId, { adjunto_url: url, adjunto_nombre: nombre });
+    revalidatePath('/facturacion');
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
