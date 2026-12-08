@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import { autorizar, exigir } from '@/lib/auth/guard';
 import { crearGestionCobro, getGestionesCliente, type CanalGestion, type CrearGestionCobroResult, type GestionCobro } from '@/lib/db/gestiones-cobro';
-import { getContactos, clienteUuid } from '@/lib/db/cobranza';
+import { getContactos, clienteUuid, getHistorialFactura, type EventoCobranza } from '@/lib/db/cobranza';
 import type { ContactoCobro } from '@/lib/db/cobranza';
 
 export interface RegistrarGestionInput {
@@ -38,4 +38,11 @@ export async function getContactosClienteAction(custId: string): Promise<Contact
   await exigir('ver');
   const uuid = await clienteUuid(custId);
   return uuid ? getContactos(uuid) : [];
+}
+
+/** Historial de seguimiento de una factura, para el modal de Pendientes de cobro. */
+export async function getHistorialFacturaAction(noFactura: string): Promise<{ ok: true; cliente: string; eventos: EventoCobranza[] } | { ok: false; error: string }> {
+  await exigir('ver');
+  try { return { ok: true, ...(await getHistorialFactura(noFactura)) }; }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
 }
