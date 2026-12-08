@@ -102,3 +102,13 @@ export async function verificarNitClienteAction(nit: string, excluirId?: string)
   await exigir('ver');
   return verificarNitCliente(nit, excluirId);
 }
+
+/** 8-dic-2026: cambiar los días de crédito desde la ficha del cliente. */
+export async function editarDiasCreditoAction(clienteId: string, dias: number): Promise<{ ok: true; diasCredito: number } | { ok: false; error: string }> {
+  const permiso = await autorizar('gestionar_cobranza');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const { editarDiasCredito } = await import('@/lib/db/cobranza');
+  const r = await editarDiasCredito(clienteId, dias, permiso.email);
+  if (r.ok) { revalidatePath(`/clientes/${clienteId}`); revalidatePath('/facturacion/pendientes'); revalidatePath('/cobranza'); revalidatePath(`/cobranza/${clienteId}`); }
+  return r;
+}

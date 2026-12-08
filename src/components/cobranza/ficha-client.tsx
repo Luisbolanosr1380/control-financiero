@@ -101,6 +101,7 @@ export function FichaCobranzaClient({ ficha, email }: { ficha: FichaCobranza; em
         ) : (
           <div className="card-pad" style={{ display: 'grid', gap: 10, fontSize: 13 }} data-form-condiciones>
             <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+              <label style={{ display: 'grid', gap: 4 }}>Días de crédito <input className="input num" type="number" min={0} max={365} step={1} value={cond.diasCredito} onChange={e => setCond({ ...cond, diasCredito: e.target.value === '' ? 0 : Number(e.target.value) })} data-campo="dias-credito" /></label>
               <label style={{ display: 'grid', gap: 4 }}>Día o semana de pago <input className="input" value={cond.diaPago} onChange={e => setCond({ ...cond, diaPago: e.target.value })} placeholder="pagan jueves / cierre el 25" maxLength={120} data-campo="dia-pago" /></label>
               <label style={{ display: 'grid', gap: 4 }}>Forma de pago habitual <select className="input" value={cond.formaPago ?? ''} onChange={e => setCond({ ...cond, formaPago: (e.target.value || null) as FormaPago | null })} data-campo="forma-pago"><option value="">—</option>{FORMAS_PAGO.map(x => <option key={x} value={x}>{ETIQUETA_FORMA_PAGO[x]}</option>)}</select></label>
               <label style={{ display: 'grid', gap: 4 }}>Responsable de cobro (correo) <input className="input" value={cond.responsableCobro} onChange={e => setCond({ ...cond, responsableCobro: e.target.value })} placeholder={email} maxLength={200} data-campo="responsable" /></label>

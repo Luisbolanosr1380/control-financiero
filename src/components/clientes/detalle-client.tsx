@@ -8,6 +8,7 @@ import { Q, formatDate } from '@/lib/utils';
 import type { AnalisisCliente, ClienteClasificacion, Tendencia } from '@/lib/db/clientes-analisis';
 import type { Customer, Invoice } from '@/lib/types';
 import { NombresClienteCard } from '@/components/clientes/nombres-cliente-card';
+import { DiasCreditoInline } from '@/components/clientes/dias-credito-inline';
 
 const BADGE: Record<ClienteClasificacion, { cls: string; text: string }> = {
   perdido:    { cls: 'badge-wine',    text: 'Perdido' },
@@ -62,7 +63,8 @@ export function ClienteDetalleClient({ analisis: a, facturas, cliente }: Props) 
             <Link href={`/cobranza/${encodeURIComponent(a.custId)}`} className="btn btn-secondary" style={{ fontSize: 12 }} data-accion="ir-cobranza"><I.Phone size={12} /> Cobranza</Link>
           </div>
           <div className="page-subtitle" style={{ marginTop: 6 }}>
-            Última factura {formatDate(a.ultimaFactura)} · {facturas.length} factura(s) en 12 meses
+            Última factura {formatDate(a.ultimaFactura)} · {facturas.length} factura(s) en 12 meses{' '}
+            {cliente && <DiasCreditoInline clienteId={a.custId} dias={cliente.credit} />}
           </div>
         </div>
       </div>

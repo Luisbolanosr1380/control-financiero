@@ -186,7 +186,7 @@ export async function desactivarContacto(contactoId: string, actor: string, moti
 
 /* ───────────── condiciones ───────────── */
 
-export type CondicionesInput = Partial<Omit<CondicionesCobro, 'diasCredito'>>;
+export type CondicionesInput = Partial<CondicionesCobro>;
 export async function editarCondiciones(idApp: string, input: CondicionesInput, actor: string): Promise<{ ok: true; condiciones: CondicionesCobro } | { ok: false; error: string }> {
   const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
   const uuid = await clienteUuid(idApp); if (!uuid) return { ok: false, error: 'El cliente no existe.' };
@@ -195,15 +195,23 @@ export async function editarCondiciones(idApp: string, input: CondicionesInput, 
   if (portalUrl && !/^https?:\/\//i.test(portalUrl)) return { ok: false, error: 'La URL del portal tiene que empezar con http:// o https://.' };
   const formaPago = input.formaPago === 'transferencia' || input.formaPago === 'cheque' || input.formaPago === 'deposito' ? input.formaPago : null;
   const responsable = String(input.responsableCobro ?? '').trim().toLowerCase().slice(0, 200);
+  // 8-dic-2026: los días de crédito también se editan acá. Cambian el vencimiento de TODAS las facturas abiertas del cliente.
+  let diasCredito: number | undefined;
+  if (input.diasCredito !== undefined && input.diasCredito !== null && String(input.diasCredito) !== '') {
+    const d = Number(input.diasCredito);
+    if (!Number.isInteger(d) || d < 0 || d > 365) return { ok: false, error: 'Los días de crédito tienen que ser un número entero entre 0 y 365.' };
+    diasCredito = d;
+  }
   const patch = {
     dia_pago: String(input.diaPago ?? '').trim().slice(0, 120) || null, req_orden_compra: input.reqOrdenCompra === true, req_contrasena: input.reqContrasena === true, req_contrasena_nota: String(input.reqContrasenaNota ?? '').trim().slice(0, 300) || null,
     req_portal: input.reqPortal === true, portal_url: portalUrl || null, portal_usuario: String(input.portalUsuario ?? '').trim().slice(0, 200) || null, req_detalle_aprobado: input.reqDetalleAprobado === true,
     forma_pago: formaPago, instrucciones_cobro: String(input.instruccionesCobro ?? '').trim().slice(0, 2000) || null, responsable_cobro: responsable || null, updated_at: new Date().toISOString(),
+    ...(diasCredito !== undefined ? { dias_credito: diasCredito } : {}),
   };
   const { data, error } = await sb.from('clientes').update(patch).eq('id', uuid).select(SELECT_CLIENTE).single();
   if (error || !data) return { ok: false, error: /column .* does not exist|schema cache/i.test(error?.message ?? '') ? 'Falta aplicar la migración 033 en esta base.' : error?.message ?? 'No se pudo guardar.' };
   const antes = rowToCondiciones(prev), ahora = rowToCondiciones(data as ClienteRow);
-  const cambios = (Object.keys(ahora) as (keyof CondicionesCobro)[]).filter(k => k !== 'diasCredito' && String(antes[k] ?? '') !== String(ahora[k] ?? ''));
+  const cambios = (Object.keys(ahora) as (keyof CondicionesCobro)[]).filter(k => String(antes[k] ?? '') !== String(ahora[k] ?? ''));
   if (cambios.length) await registrarEventoAutomatico({ uuid }, { tipo: 'cambio_condicion', comentario: `Condiciones de cobro: ${cambios.join(', ')}`, actor, datos: { cambios } });
   return { ok: true, condiciones: ahora };
 }
@@ -377,4 +385,18 @@ export async function getHistorialFactura(noFactura: string): Promise<{ cliente:
   const todos = [...((propios ?? []) as Record<string, unknown>[]), ...(((generales as { data: unknown }).data ?? []) as Record<string, unknown>[])].map(rowToEvento);
   todos.sort((a, b) => b.fecha.localeCompare(a.fecha));
   return { cliente: String(f?.clientes?.razon_social || f?.clientes?.nombre_empresa || ''), eventos: todos };
+}
+
+/** Solo los días de crédito (desde la ficha del cliente). Deja el evento «cambio de condición» con antes → después. */
+export async function editarDiasCredito(idApp: string, dias: number, actor: string): Promise<{ ok: true; diasCredito: number } | { ok: false; error: string }> {
+  const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
+  if (!Number.isInteger(dias) || dias < 0 || dias > 365) return { ok: false, error: 'Los días de crédito tienen que ser un número entero entre 0 y 365.' };
+  const uuid = await clienteUuid(idApp); if (!uuid) return { ok: false, error: 'El cliente no existe.' };
+  const prev = await getClienteRow(uuid); if (!prev) return { ok: false, error: 'El cliente no existe.' };
+  const antes = Number(prev.dias_credito ?? 0);
+  if (antes === dias) return { ok: true, diasCredito: dias };
+  const { error } = await sb.from('clientes').update({ dias_credito: dias, updated_at: new Date().toISOString() }).eq('id', uuid);
+  if (error) return { ok: false, error: error.message };
+  await registrarEventoAutomatico({ uuid }, { tipo: 'cambio_condicion', comentario: `Días de crédito: ${antes} → ${dias}`, actor, datos: { cambios: ['diasCredito'], antes, despues: dias } });
+  return { ok: true, diasCredito: dias };
 }
