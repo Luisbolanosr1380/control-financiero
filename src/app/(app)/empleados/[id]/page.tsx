@@ -5,6 +5,7 @@ import { getDeudas } from '@/lib/db/deudas';
 import { getCentrosCostoActivos } from '@/lib/db/centros';
 import { getPeriodos, getLineasPlanilla, getBoletasDelEmpleado, type LineaPlanilla, type Periodo } from '@/lib/db/planillas';
 import { getSesion } from '@/lib/auth/guard';
+import { getOpcionesEmpresas } from '@/lib/db/empresas-relacionadas';
 import { EmpleadoDetalle, type LineaPlanillaHistorico } from '@/components/empleados/empleado-detalle';
 import { I } from '@/components/common/icons';
 
@@ -33,11 +34,12 @@ export default async function EmpleadoDetallePage({ params }: { params: Promise<
   const { rol } = await getSesion();
   const esAdmin = rol === 'admin';
 
-  const [deudas, centros, periodos, boletas] = await Promise.all([
+  const [deudas, centros, periodos, boletas, empresas] = await Promise.all([
     getDeudas(),
     getCentrosCostoActivos(),
     getPeriodos({ estado: 'todos' }),
     esAdmin ? getBoletasDelEmpleado(id) : Promise.resolve([]),
+    getOpcionesEmpresas().catch(() => [] as string[]),
   ]);
   const deudasSalariales = deudas
     .filter(d => d.acreedorId === empleado.acreedorVinculadoId && d.tipoDocumento === 'Salario Pendiente')
@@ -82,6 +84,7 @@ export default async function EmpleadoDetallePage({ params }: { params: Promise<
       empleado={empleado}
       deudasSalariales={deudasSalariales}
       centros={centrosUI}
+      empresas={empresas.length ? empresas : undefined}
       departamentos={departamentos}
       historicoPlanillas={historicoPlanillas}
       boletas={boletas}

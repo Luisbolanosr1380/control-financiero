@@ -34,6 +34,8 @@ interface Props {
   empleado: Empleado;
   deudasSalariales: Deuda[];
   centros: Array<{ id: string; nombre: string }>;
+  /** Empresas que pueden emplear (catálogo). */
+  empresas?: readonly string[];
   departamentos: string[];
   historicoPlanillas?: LineaPlanillaHistorico[];
   /** F-047: histórico de boletas del empleado (todas las Pagadas). */
@@ -50,7 +52,7 @@ function formatFecha(s: string | undefined): string {
   return `${day}/${m}/${y}`;
 }
 
-export function EmpleadoDetalle({ empleado: e, deudasSalariales, centros, departamentos, historicoPlanillas, boletas, esAdmin }: Props) {
+export function EmpleadoDetalle({ empleado: e, deudasSalariales, centros, departamentos, historicoPlanillas, boletas, esAdmin, empresas }: Props) {
   const router = useRouter();
   const [editar, setEditar] = useState(false);
   const [darBaja, setDarBaja] = useState(false);
@@ -401,7 +403,7 @@ export function EmpleadoDetalle({ empleado: e, deudasSalariales, centros, depart
       </div>
 
       {editar && (
-        <ModalEmpleadoForm modo="editar" empleado={e} centros={centros} departamentos={departamentos} onClose={() => setEditar(false)} />
+        <ModalEmpleadoForm modo="editar" empleado={e} centros={centros} departamentos={departamentos} empresas={empresas} onClose={() => setEditar(false)} />
       )}
       {darBaja && (
         <ModalDarDeBaja empleado={e} onClose={() => setDarBaja(false)} />
