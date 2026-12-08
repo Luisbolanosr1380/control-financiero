@@ -16,13 +16,13 @@ const falta040 = (msg: string) => /intermediarios|facturacion_pagador|pagador_al
 
 export const FALTA_040 = 'Falta aplicar la migración 040_intermediarios en esta base.';
 
-interface IntRow { id: string; airtable_id: string; nombre: string; prefijo_agenda: string | null; activo: boolean }
-const rowToIntermediario = (r: IntRow): Intermediario => ({ id: r.id, airtableId: r.airtable_id, nombre: r.nombre, prefijoAgenda: r.prefijo_agenda, activo: !!r.activo });
+interface IntRow { id: string; airtable_id: string; nombre: string; prefijo_agenda: string | null; activo: boolean; tarifa_nit?: string | null }
+const rowToIntermediario = (r: IntRow): Intermediario => ({ id: r.id, airtableId: r.airtable_id, nombre: r.nombre, prefijoAgenda: r.prefijo_agenda, activo: !!r.activo, tarifaNit: r.tarifa_nit ? nitComparable(r.tarifa_nit) : null });
 
 /** Catálogo de intermediarios (activos e inactivos). [] sin la 040. */
 export async function getIntermediarios(): Promise<Intermediario[]> {
   const sb = supabase(); if (!sb) return [];
-  const { data, error } = await sb.from('intermediarios').select('id, airtable_id, nombre, prefijo_agenda, activo').order('nombre');
+  const { data, error } = await sb.from('intermediarios').select('id, airtable_id, nombre, prefijo_agenda, activo, tarifa_nit').order('nombre');
   if (error) { if (!falta040(error.message)) console.error('intermediarios:', error.message); return []; }
   return ((data ?? []) as IntRow[]).map(rowToIntermediario);
 }

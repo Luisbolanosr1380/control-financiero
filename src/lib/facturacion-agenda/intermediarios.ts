@@ -14,7 +14,7 @@ import { normalizarTexto } from '@/lib/tarifario/canon';
 import { nombreBase } from '@/lib/tarifario/lookup';
 import { nitComparable, nitEsPlaceholder } from '@/lib/clientes/nit';
 
-export interface Intermediario { id: string; airtableId: string; nombre: string; prefijoAgenda: string | null; activo: boolean }
+export interface Intermediario { id: string; airtableId: string; nombre: string; prefijoAgenda: string | null; activo: boolean; /** 041: NIT (o llave INT…) cuyo tarifario se cobra a todo lo que llega por este intermediario. null = manda el del cliente. */ tarifaNit?: string | null }
 
 /** Detalle del expediente de forma A que todavía no tiene quién paga (va a `detalle_tarifa`). */
 export const DETALLE_FALTA_PAGADOR = 'Intermediario: falta asignar quién paga';
@@ -30,6 +30,9 @@ export interface ContextoPagador {
   pagadorDeExpediente?: ReadonlyMap<string, Pagador>;
   /** `claveAlias(empresa, nombre)` → quién paga (pagador_alias). */
   pagadorAlias?: ReadonlyMap<string, Pagador>;
+  /** 041: empresa.id de la Agenda → tarifario de su intermediario. Lo que llega POR el intermediario se cobra a su precio;
+   *  si al intermediario le falta ese servicio, manda el tarifario del cliente que paga. */
+  tarifaIntermediario?: ReadonlyMap<string, { nit: string; nombre: string }>;
 }
 
 /** Nombre del expediente como llave del alias (mismo normalizado que `pagador_alias.nombre_normalizado`). */

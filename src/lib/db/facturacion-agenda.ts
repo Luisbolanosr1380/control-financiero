@@ -175,7 +175,16 @@ export async function cargarContexto(): Promise<Contexto> {
     clienteUuidPorEmpresa: new Map(mapeos.filter(m => m.activo && m.clienteId && !m.noFactura && !m.pagadorPorExpediente).map(m => [m.empresaIdExterno, m.clienteId!])),
     pagadorPorExpediente: formaA, pagadorDeExpediente: pagadores?.deExpediente ?? new Map(), pagadorAlias: pagadores?.alias ?? new Map(),
     prefijos: intermediarios.filter(i => i.activo && i.prefijoAgenda).map(i => ({ prefijo: i.prefijoAgenda!, intermediarioId: i.id })),
+    tarifaIntermediario: tarifaPorEmpresa(mapeos, intermediarios),
   };
+}
+
+/** 041: empresa de la Agenda → tarifario de su intermediario (solo intermediarios activos con tarifa_nit). */
+function tarifaPorEmpresa(mapeos: readonly ClienteExterno[], ints: readonly { id: string; nombre: string; activo: boolean; tarifaNit?: string | null }[]): Map<string, { nit: string; nombre: string }> {
+  const porId = new Map(ints.filter(i => i.activo && i.tarifaNit).map(i => [i.id, { nit: i.tarifaNit!, nombre: i.nombre }]));
+  const out = new Map<string, { nit: string; nombre: string }>();
+  for (const m of mapeos) { const t = m.intermediarioId ? porId.get(m.intermediarioId) : undefined; if (t) out.set(m.empresaIdExterno, t); }
+  return out;
 }
 
 /**
