@@ -17,11 +17,9 @@
  */
 
 import { exigir } from '@/lib/auth/guard';
-import { airtable } from '@/lib/db/airtable';
 import { getCentrosCostoActivos } from '@/lib/db/centros';
 import { getBancosActivos } from '@/lib/db/bancos';
 import { getCuentasGasto } from '@/lib/db/cuentas';
-import { BANCOS_TABLE_ID, BANCOS_FIELDS } from '@/lib/airtable/bancos-fields';
 
 export interface OpcionSelector {
   id: string;
@@ -43,24 +41,20 @@ export interface OpcionesModal {
  * versión del SDK).
  */
 async function mapaCuentaContablePorBanco(): Promise<Map<string, string | undefined>> {
+  // 8-dic-2026: leía Airtable (fuera de servicio) y podía quedar colgada hasta el corte de 300 s,
+  // trabando el modal y las demás acciones de la pantalla (corren en fila). Ahora lee Supabase:
+  // banco (airtable_id) → cuenta contable (airtable_id), los mismos ids que usa el resto del modal.
   const m = new Map<string, string | undefined>();
-  if (!airtable) return m;
   try {
-    const records = await airtable(BANCOS_TABLE_ID)
-      .select({ returnFieldsByFieldId: true })
-      .all();
-    for (const r of records) {
-      const link = (r.fields as Record<string, unknown>)[BANCOS_FIELDS.cuenta_contable];
-      let cuentaId: string | undefined;
-      if (Array.isArray(link) && link.length > 0) {
-        const first = link[0];
-        cuentaId = typeof first === 'string'
-          ? first
-          : (first && typeof first === 'object' && 'id' in (first as object)
-              ? String((first as { id?: unknown }).id ?? '')
-              : undefined);
-      }
-      m.set(r.id, cuentaId || undefined);
+    const { supabase } = await import('@/lib/supabase/client');
+    const sb = supabase();
+    if (!sb) return m;
+    const { data, error } = await sb.from('bancos').select('airtable_id, cuenta:cuentas!bancos_cuenta_contable_id_fkey(airtable_id)');
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as Array<{ airtable_id: string | null; cuenta: { airtable_id: string | null } | Array<{ airtable_id: string | null }> | null }>) {
+      if (!r.airtable_id) continue;
+      const c = Array.isArray(r.cuenta) ? r.cuenta[0] : r.cuenta;
+      m.set(r.airtable_id, c?.airtable_id || undefined);
     }
   } catch (err) {
     console.warn('F-050.2: mapaCuentaContablePorBanco falló:', err instanceof Error ? err.message : err);
