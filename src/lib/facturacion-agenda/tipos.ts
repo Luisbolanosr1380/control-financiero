@@ -214,6 +214,10 @@ export interface ClienteExterno {
   motivoNoFactura: string;
   /** 022: fecha de arranque de la facturación por este flujo ('YYYY-MM-DD'). Los expedientes con fecha de ingreso ANTERIOR quedan fuera de la cola (histórico ya cubierto, p. ej. provisión). null = sin corte. */
   facturarDesde: string | null;
+  /** 040: intermediario que trajo el negocio (solo una etiqueta; no hay comisión). null = sin intermediario. */
+  intermediarioId?: string | null;
+  /** 040: forma A: cada expediente de esta empresa lo paga una empresa distinta (facturacion_pagador / pagador_alias). */
+  pagadorPorExpediente?: boolean;
 }
 
 /** Empresa marcada como "no se factura" (pestaña "No se facturan"). */

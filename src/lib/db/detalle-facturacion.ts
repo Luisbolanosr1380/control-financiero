@@ -12,7 +12,7 @@ import { rpc } from '@/lib/supabase/writes';
 import { nitComparable } from '@/lib/clientes/nit';
 import { documentoDetalle, transicionValida, type CanalAprobacion, type DetalleFacturacion, type DocumentoDetalle, type EstadoDetalle, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
 import { montoEfectivo, montoSinIvaDe, type ExpedienteLocal } from '@/lib/facturacion-agenda/tipos';
-import { emitirFacturaAgenda, listarExpedientesLocal, pruebasDeDetalle, type EmitirResult } from './facturacion-agenda';
+import { emitirFacturaAgenda, generadoPorDe, listarExpedientesLocal, pruebasDeDetalle, type EmitirResult } from './facturacion-agenda';
 import type { PruebaLocal } from '@/lib/facturacion-agenda/tipos';
 import { getClientes } from './clientes';
 import { getCentrosCostoActivos, type CentroCosto } from './centros';
@@ -129,6 +129,8 @@ export interface EnvioDetalle { id: string; version: number; tipo: 'envio' | 'av
 export interface DetalleCompleto {
   detalle: DetalleFacturacion; expedientes: ExpedienteLocal[]; /** 024: las pruebas reservadas en el detalle */ pruebas: PruebaLocal[]; documento: DocumentoDetalle;
   clienteNombre: string; clienteAppId: string | null; centros: CentroCosto[]; empresaNombreExterno: string;
+  /** 040: observación INTERNA «Generado por: Cibus» (intermediarios de los expedientes). Nunca va al documento del cliente. '' si no hay. */
+  generadoPor?: string;
   /** 029: respuestas del cliente (todas las versiones), el último link y la bitácora de envíos; correos sugeridos del cliente. */
   respuestas: RespuestaDetalle[]; link: LinkDetalle | null; envios: EnvioDetalle[]; correosCliente: string[];
   /** 032: el detalle firmado en papel (vigentes y anteriores, el más nuevo primero; miniaturas firmadas de 5 min para las imágenes). Sin la 032 → []. */
@@ -214,7 +216,8 @@ export async function getDetalle(id: string): Promise<DetalleCompleto | null> {
   const link = links[0] ?? null;
   // Una facturada conserva detalle_id en sus pruebas (histórico); una anulada las liberó (la lista queda vacía).
   const c = clientes.find(x => x.activo !== false && nitComparable(x.nit) === detalle.nit) ?? clientes.find(x => nitComparable(x.nit) === detalle.nit);
-  return { detalle, expedientes, pruebas, documento: documentoDetalle(expedientes, pruebas), clienteNombre: c?.name ?? expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? `NIT ${detalle.nit}`, clienteAppId: c?.id ?? null, centros, empresaNombreExterno: expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? '', respuestas, link, links, envios, correosCliente, aperturas, archivos, ajustes };
+  const generadoPor = await generadoPorDe(expedientes);   // 040: observación interna «Generado por: …»
+  return { detalle, expedientes, pruebas, generadoPor, documento: documentoDetalle(expedientes, pruebas), clienteNombre: c?.name ?? expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? `NIT ${detalle.nit}`, clienteAppId: c?.id ?? null, centros, empresaNombreExterno: expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? '', respuestas, link, links, envios, correosCliente, aperturas, archivos, ajustes };
 }
 
 export async function listarDetalles(f: { nit?: string; estados?: EstadoDetalle[]; limite?: number } = {}): Promise<DetalleFacturacion[]> {

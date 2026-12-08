@@ -11,6 +11,8 @@ import {
   empresasSinMapear, guardarMapeo, guardarMapeoLote, marcarNoFactura, marcarNoFacturaLote, quitarNoFactura, reintentarWriteback, reresolverPrecios, sincronizarAgenda,
   type EmpresaRef, type LoteResult, type NoFacturaResult, type PaginaSinMapear, type EmitirResult, type MapeoResult, type ReresolverResult, type ResultadoSync, type WritebackResultado,
 } from '@/lib/db/facturacion-agenda';
+import { aplicarSugerenciasPagador, asignarPagador, confirmarPrefijo, marcarIntermediario, quitarIntermediario, quitarPagador, sugerenciasPrefijo, type IntermediarioResult, type PagadorResult, type PrefijoSugerido } from '@/lib/db/intermediarios-acciones';
+import { getIntermediarios } from '@/lib/db/intermediarios';
 
 function revalidar() {
   revalidatePath('/por-facturar', 'layout');
@@ -243,6 +245,68 @@ export async function ajustarPrecioPruebaAction(componenteId: string, input: Aju
   const permiso = await autorizar('facturar_agenda');
   if (!permiso.ok) return { ok: false, error: permiso.error };
   const r = await ajustarPrecioPrueba(componenteId, { monto: input?.monto ?? null, base: input?.base, motivo: input?.motivo, motivoCliente: input?.motivoCliente ?? null }, permiso.email);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+// ── 040 · Intermediarios ────────────────────────────────────────────────────
+// Mismo permiso que el mapeo de hoy ('facturar_agenda': admin y contador). Cada asignación queda con quién y cuándo.
+
+/** «Es intermediario»: marca empresas de la Agenda con un intermediario (existente o nuevo); Sí = cada expediente lo paga una empresa distinta. */
+export async function marcarIntermediarioAction(input: { empresas: EmpresaRef[]; intermediarioAppId?: string; nombre?: string; pagadorPorExpediente: boolean }): Promise<IntermediarioResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await marcarIntermediario(input, permiso.email);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+/** Prefijos que parecen un intermediario y el catálogo actual (para el selector). Solo lectura. */
+export async function sugerenciasIntermediarioAction(): Promise<{ prefijos: PrefijoSugerido[]; intermediarios: { appId: string; nombre: string }[] }> {
+  await exigir('ver');
+  const [prefijos, intermediarios] = await Promise.all([sugerenciasPrefijo(), getIntermediarios()]);
+  return { prefijos, intermediarios: intermediarios.filter(i => i.activo).map(i => ({ appId: i.airtableId, nombre: i.nombre })) };
+}
+
+/** «Confirmar» un prefijo sugerido: crea el intermediario y etiqueta sus empresas (no mapea ninguna a un cliente). */
+export async function confirmarPrefijoAction(input: { prefijo: string; nombre?: string }): Promise<IntermediarioResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await confirmarPrefijo(input, permiso.email);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+export async function quitarIntermediarioAction(empresaIdExterno: string): Promise<IntermediarioResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await quitarIntermediario(empresaIdExterno);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+/** «Quién paga»: asigna el cliente que paga uno o varios expedientes de una empresa de forma A. */
+export async function asignarPagadorAction(input: { idsExternos: string[]; clienteAppId: string }): Promise<PagadorResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await asignarPagador(input, permiso.email);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+/** «Aplicar sugerencias»: asigna de una vez los expedientes cuyo nombre coincide con un cliente. */
+export async function aplicarSugerenciasPagadorAction(empresaIdExterno: string): Promise<PagadorResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await aplicarSugerenciasPagador(empresaIdExterno, permiso.email);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+export async function quitarPagadorAction(idExterno: string): Promise<PagadorResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await quitarPagador(idExterno);
   if (r.ok) revalidatePath('/por-facturar', 'layout');
   return r;
 }

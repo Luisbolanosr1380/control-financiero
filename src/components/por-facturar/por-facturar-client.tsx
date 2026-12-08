@@ -27,12 +27,13 @@ import { BADGE_ESTADO_DETALLE, ETIQUETA_ESTADO_DETALLE, type DetalleFacturacion,
 import { badgeVisto, type ResumenAperturas } from '@/lib/detalle-link/aperturas';
 import { formatearFechaCompacta } from '@/lib/utils/fechas';
 import { formatearFechaCorta } from '@/lib/utils/fechas';
+import { textoVia, viaPorNit, type ResumenIntermediario } from '@/lib/facturacion-agenda/intermediarios';
 
-interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]> }
+interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[] }
 type Pestana = 'facturables' | 'sin_mapear' | 'no_facturan' | 'detalles';
 
 const hoyGt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
-export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit }: Props) {
+export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [] }: Props) {
   const [pestana, setPestana] = useState<Pestana>('facturables');
   const router = useRouter();
   const puede = usePuede();
@@ -40,7 +41,11 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
   const [q, setQ] = useState('');
   const [soloAccion, setSoloAccion] = useState(false);
   const [busy, setBusy] = useState(false);
-  const filas = useMemo(() => filtrarGrupos(grupos, q, soloAccion), [grupos, q, soloAccion]);
+  // 040: clic en un intermediario → solo los grupos de los clientes que pagan lo que él trajo
+  const [via, setVia] = useState<string | null>(null);
+  const intermediarioSel = intermediarios.find(i => i.id === via) ?? null;
+  const viaNit = useMemo(() => viaPorNit(intermediarios), [intermediarios]);
+  const filas = useMemo(() => filtrarGrupos(grupos, q, soloAccion).filter(g => !intermediarioSel || (!!g.nit && intermediarioSel.nits.includes(g.nit))), [grupos, q, soloAccion, intermediarioSel]);
   const irASinMapear = () => setPestana('sin_mapear');
 
   const traer = async () => {
@@ -131,6 +136,32 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
       </div>
 
       {pestana === 'detalles' ? <DetallesLista detalles={detallesLista} aperturas={aperturas} firmados={firmados} clientes={clientes} /> : pestana === 'no_facturan' ? <NoFacturanLista empresas={noFacturan} puede={puedeFacturar} /> : pestana === 'sin_mapear' ? <SinMapearLista totalEmpresas={sinMapear.empresas} totalExpedientes={sinMapear.expedientes} clientes={clientes} puede={puedeFacturar} /> : <>
+      {intermediarios.length > 0 && (
+        <div className="card" style={{ marginBottom: 12 }} data-bloque="intermediarios">
+          <div className="card-head"><div className="card-title">Intermediarios</div><div className="card-actions"><span className="cell-mute" style={{ fontSize: 11 }}>traen el negocio pero no pagan: se factura a quien paga cada expediente. Clic en una fila para ver solo sus clientes.</span></div></div>
+          <table className="table">
+            <thead><tr><th>Intermediario</th><th className="num">Expedientes en cola</th><th className="num">Con quién paga</th><th className="num">Faltan</th><th className="num">Total sin IVA</th><th style={{ width: 320 }}></th></tr></thead>
+            <tbody>
+              {intermediarios.map(i => (
+                <tr key={i.id} className="clickable" style={{ cursor: 'pointer', background: via === i.id ? 'var(--bg-2)' : undefined }} onClick={() => setVia(v => (v === i.id ? null : i.id))} data-intermediario={i.nombre} aria-selected={via === i.id}>
+                  <td><span className="cell-strong">{i.nombre}</span> <span className="badge badge-outline" style={{ fontSize: 10, marginLeft: 4 }}>Intermediario</span></td>
+                  <td className="num">{i.expedientes}</td>
+                  <td className="num">{i.conPagador || '—'}</td>
+                  <td className="num" style={{ color: i.faltan ? 'var(--wine)' : undefined }} data-faltan={i.faltan}>{i.faltan || '—'}</td>
+                  <td className="num">{i.totalSinIva ? Q(i.totalSinIva) : '—'}</td>
+                  <td style={{ fontSize: 12 }}>
+                    {i.pagadorPorExpediente
+                      ? i.pendientes.map(pn => <Link key={pn.empresaIdExterno} href={`/por-facturar/${encodeURIComponent('e-' + pn.empresaIdExterno)}`} onClick={ev => ev.stopPropagation()} className="badge badge-wine" style={{ fontSize: 10.5, textDecoration: 'none', marginRight: 4 }} data-por-asignar={pn.expedientes}>{i.nombre} · Intermediario · {pn.expedientes} por asignar quién paga →</Link>)
+                      : i.faltan > 0 ? <button type="button" className="btn btn-ghost" style={{ fontSize: 12 }} onClick={ev => { ev.stopPropagation(); irASinMapear(); }}>{i.pendientes.length} empresa{i.pendientes.length === 1 ? '' : 's'} sin mapear →</button> : null}
+                    {i.faltan === 0 && <span className="cell-mute">todo con quién paga</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="card-pad" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
           <input className="input" placeholder="Buscar cliente por nombre o NIT…" value={q} onChange={e => setQ(e.target.value)} style={{ minWidth: 300 }} aria-label="Buscar cliente" />
@@ -138,6 +169,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
             <input type="checkbox" checked={soloAccion} onChange={e => setSoloAccion(e.target.checked)} aria-label="Solo con tarifas faltantes" />
             Solo con tarifas faltantes <span className="cell-mute">({grupos.filter(g => g.sinTarifa).length})</span>
           </label>
+          {intermediarioSel && <span className="badge badge-outline" data-filtro-via={intermediarioSel.nombre} style={{ fontSize: 11 }}>vía {intermediarioSel.nombre} <button type="button" onClick={() => setVia(null)} aria-label="Quitar el filtro de intermediario" style={{ border: 0, background: 'none', cursor: 'pointer', padding: '0 0 0 4px', color: 'inherit' }}>✕</button></span>}
           <span style={{ marginLeft: 'auto', color: 'var(--ink-4)' }}>{filas.length} cliente{filas.length === 1 ? '' : 's'}</span>
         </div>
       </div>
@@ -146,13 +178,14 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
         <table className="table">
           <thead><tr><th>Cliente</th><th className="num">Listos</th><th className="num">Total sin IVA</th><th className="num">Con IVA</th><th className="num">Sin tarifa</th><th className="num">Sin mapear</th><th className="num">Facturados</th><th>Desde</th><th style={{ width: 160 }}>Estado</th></tr></thead>
           <tbody>
-            {filas.length === 0 && <tr><td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>{grupos.length === 0 ? (sinMapear.expedientes ? 'Ningún cliente con precio resuelto todavía: mapeá las empresas en la pestaña "Sin mapear".' : configurada ? 'Todavía no hay expedientes: corré "Traer ahora" o esperá el cron.' : 'Sin expedientes en esta base.') : 'Ningún cliente con esa búsqueda.'}</td></tr>}
+            {filas.length === 0 && <tr><td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>{grupos.length === 0 ? (sinMapear.expedientes ? 'Ningún cliente con precio resuelto todavía: mapeá las empresas en la pestaña "Sin mapear".' : configurada ? 'Todavía no hay expedientes: corré "Traer ahora" o esperá el cron.' : 'Sin expedientes en esta base.') : intermediarioSel ? `Ningún cliente con expedientes en cola vía ${intermediarioSel.nombre}${intermediarioSel.faltan ? ': falta asignar quién paga' : ''}.` : 'Ningún cliente con esa búsqueda.'}</td></tr>}
             {filas.map(g => {
               const href = `/por-facturar/${encodeURIComponent(g.clave)}`;
               return (
                 <tr key={g.clave} className="clickable" style={{ cursor: 'pointer' }} onClick={() => router.push(href)} data-grupo={g.clave}>
                   <td>
                     <Link href={href} onClick={ev => ev.stopPropagation()} className="cell-strong" style={{ textDecoration: 'none', color: 'var(--ink)' }}>{g.nombre}</Link>
+                    {g.nit && viaNit[g.nit]?.length ? <span className="badge badge-outline" style={{ fontSize: 10, marginLeft: 6 }} data-chip-via={viaNit[g.nit].join(', ')} title={`Tiene expedientes en cola que trajo: ${viaNit[g.nit].join(', ')}`}>{textoVia(viaNit[g.nit])}</span> : null}
                     <div className="cell-mute" style={{ fontSize: 11 }}>{g.nit ? <span className="num">NIT {g.nit}{g.nombreExterno && g.nombreExterno !== g.nombre ? ` · en la Agenda: ${g.nombreExterno}` : ''}</span> : <span>Empresa de la Agenda sin mapear</span>}</div>
                   </td>
                   <td className="num cell-strong">{g.listos || '—'}</td>

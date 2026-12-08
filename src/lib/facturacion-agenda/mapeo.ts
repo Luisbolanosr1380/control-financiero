@@ -18,6 +18,9 @@
  *  - territorio ← deptoVisita: GUATEMALA → METROPOLITANA; cualquier otro →
  *    DEPARTAMENTAL; vacío → el motor resuelve si el precio es igual en ambos.
  *  - cliente ← empresa.id vía cliente_externo; sin mapeo → "cliente sin mapear".
+ *    040: si la empresa es un INTERMEDIARIO de forma A (cada expediente lo paga una empresa distinta), el cliente
+ *    sale del pagador del expediente (facturacion_pagador → pagador_alias); sin ninguno → "cliente sin mapear"
+ *    con el detalle «Intermediario: falta asignar quién paga». La forma B (prefijo) no cambia la resolución.
  *  - Precio del tarifario SIN IVA; IVA 12 %. No se reimplementa el motor.
  */
 import { canonCategoria, canonTipoPrueba, formaPrecio, normalizarTexto, precioConIva, round2, totalesFel, usaCategoria } from '@/lib/tarifario/canon';
@@ -26,6 +29,7 @@ import { nitComparable } from '@/lib/clientes/nit';
 import { ESTADOS_EXCLUIDOS, STATUS_COBRO_POR_FACTURAR, montoEfectivo, type ComponentePrecio, type EstadoTarifa, type ExpedienteAgenda, type ExpedienteLocal, type FuenteFechaResultado, type PruebaLocal, type Situacion } from './tipos';
 import { resultadoLegible, servicioPorEstado, situacionDePruebas } from './situacion';
 import { fechaResultadoDe, fechasResultadoDeAgenda } from './fecha-resultado';
+import { DETALLE_FALTA_PAGADOR, esFormaA, resolverPagador, type ContextoPagador } from './intermediarios';
 
 const compacto = (s: string | null | undefined) => normalizarTexto(s).replace(/[^A-Z0-9]/g, '');
 
@@ -75,7 +79,7 @@ export function categoriaDe(exp: Pick<ExpedienteAgenda, 'categoriaPrueba' | 'cat
   return String(exp.categoriaPrueba ?? exp.categoria ?? '').trim();
 }
 
-export interface ContextoPrecio {
+export interface ContextoPrecio extends ContextoPagador {
   /** empresa.id de la Agenda → NIT comparable del cliente de financiero (solo mapeos activos). */
   nitPorEmpresa: ReadonlyMap<string, string>;
   tarifas: readonly Tarifa[];
@@ -102,6 +106,8 @@ export interface Clasificacion {
   detalle: string;
   /** 024: las pruebas con su situación (cobra / pendiente / no_cobra) y su precio individual. */
   pruebas: PruebaCalculada[];
+  /** 040: solo en una empresa de forma A: uuid del cliente que paga ESTE expediente (null = falta asignar). undefined = manda el mapeo de la empresa. */
+  pagadorClienteId?: string | null;
 }
 
 /** Huella de las pruebas calculadas: si no cambia, re-resolver no reescribe el expediente. (025: la fecha REAL de la Agenda entra en la huella; la detectada no, porque la base la fija una sola vez.) */
@@ -124,14 +130,18 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
     return { ...d, fechaResultado: f.fecha, fechaResultadoFuente: f.fuente, motivo: f.inconsistencia ? `${d.motivo} · ${f.inconsistencia}` : d.motivo };
   });
   const sinPrecio = (estadoTarifa: EstadoTarifa, detalleTarifa: string): PruebaCalculada[] => decisiones.map(d => ({ ...d, categoria: cat, territorio: ter, monto: null, estadoTarifa, detalleTarifa, tarifarioId: null, aprobada: null }));
-  const base = { tipoCobrado: tipo, categoriaCanon: cat, territorio: ter, componentes: [] as ComponentePrecio[] };
   const empresaId = String(exp.empresa?.id ?? '').trim();
+  // 040: en una empresa de forma A el cliente es el que paga ESTE expediente (asignación → alias), no el de la empresa.
+  const formaA = esFormaA(empresaId, ctx);
+  const pagador = formaA ? resolverPagador(exp, ctx) : null;
+  const nitDeEmpresa = formaA ? (pagador?.nit ?? null) : empresaId ? (ctx.nitPorEmpresa.get(empresaId) ?? null) : null;
+  const base = { tipoCobrado: tipo, categoriaCanon: cat, territorio: ter, componentes: [] as ComponentePrecio[], ...(formaA ? { pagadorClienteId: pagador?.clienteId ?? null } : {}) };
   // 034: la psicométrica sigue EXCLUIDA de la cola, pero resuelve su cliente (mismo mapeo) y conserva su componente PSICOMETRICAS
   // (cobra al terminar) para que un paquete prepagado de psicométricas la descuente; sin paquete, como hoy.
-  if (esPsicometrica(exp)) { const detalle = 'PSICOMETRICAS no se factura individual: trato aparte (solo un paquete prepagado la descuenta).'; return { ...base, estado: 'excluido_psicometrica', nit: empresaId ? (ctx.nitPorEmpresa.get(empresaId) ?? null) : null, monto: null, detalle, pruebas: sinPrecio('excluido_psicometrica', detalle) }; }
+  if (esPsicometrica(exp)) { const detalle = 'PSICOMETRICAS no se factura individual: trato aparte (solo un paquete prepagado la descuenta).'; return { ...base, estado: 'excluido_psicometrica', nit: nitDeEmpresa, monto: null, detalle, pruebas: sinPrecio('excluido_psicometrica', detalle) }; }
   if (empresaId && ctx.noFacturaEmpresas?.has(empresaId)) { const detalle = `La empresa está marcada como "no se factura" por este flujo (${ctx.noFacturaEmpresas.get(empresaId) || 'interno / no aplica'}).`; return { ...base, estado: 'excluido_no_factura', nit: null, monto: null, detalle, pruebas: sinPrecio('excluido_no_factura', detalle) }; }
-  const nit = empresaId ? (ctx.nitPorEmpresa.get(empresaId) ?? null) : null;
-  if (!nit) { const detalle = empresaId ? `La empresa "${exp.empresa?.nombre ?? empresaId}" no está mapeada a un cliente de financiero.` : 'El expediente no trae empresa.'; return { ...base, estado: 'cliente_sin_mapear', nit: null, monto: null, detalle, pruebas: sinPrecio('cliente_sin_mapear', detalle) }; }
+  const nit = nitDeEmpresa;
+  if (!nit) { const detalle = formaA ? DETALLE_FALTA_PAGADOR : empresaId ? `La empresa "${exp.empresa?.nombre ?? empresaId}" no está mapeada a un cliente de financiero.` : 'El expediente no trae empresa.'; return { ...base, estado: 'cliente_sin_mapear', nit: null, monto: null, detalle, pruebas: sinPrecio('cliente_sin_mapear', detalle) }; }
   if (!servicios.length) {
     // "COMPLETO" suelto no es un servicio: cada mitad viene en su propia fila con POLIGRAFO o SOCIOECONOMICO.
     const detalle = compacto(exp.procesoSolicitado).includes('COMPLET')
