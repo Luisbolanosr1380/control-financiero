@@ -2,7 +2,7 @@
  * F-ROADMAP — semilla + validador del tablero de prioridades.
  *
  * PRERREQUISITO: correr supabase/06_roadmap.sql en el SQL Editor.
- * Uso: npx tsx scripts/validate-roadmap.ts
+ * Uso: npx tsx scripts/validate-roadmap.ts hit   (escribe: solo HIT)
  *
  * (1) Si la tabla está vacía, carga la SEMILLA (el roadmap actual).
  * (2) Valida CRUD completo con un ítem TEST y lo limpia al final.
@@ -10,11 +10,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 
-for (const line of fs.readFileSync(path.join(process.cwd(), '.env.local'), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('='); if (!(k in process.env)) process.env[k.trim()] = r.join('=').trim();
-}
+soloHit('validate-roadmap.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 
 let pass = 0, fail = 0;
 const ok = (cond: boolean, msg: string) => { if (cond) { pass++; console.log(`  🟢 ${msg}`); } else { fail++; console.log(`  🔴 ${msg}`); } };

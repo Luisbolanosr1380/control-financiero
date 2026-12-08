@@ -21,15 +21,11 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 import type { ClienteRecordatorio, ReglaRecordatorio, FacturaRecordatorio } from '../src/lib/cobranza/recordatorios';
 
-const BASE = (process.argv[2] ?? 'hit').toLowerCase();
-if (BASE !== 'hit') { console.error('Este validador siembra datos: solo corre contra HIT.'); process.exit(2); }
+const BASE = soloHit('validate-cobranza-recordatorios.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 const CONSERVAR = process.argv.includes('--conservar'), SOLO_LIMPIAR = process.argv.includes('--solo-limpiar');
-for (const line of fs.readFileSync(path.join(process.cwd(), '.env.hit.vercel'), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
 process.env.CORREO_MOCK = '1';
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };

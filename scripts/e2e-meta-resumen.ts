@@ -20,17 +20,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { soloHit } from './_solo-hit';
 import React, { createElement } from 'react';
 
 const arg = (f: string, d: string) => { const i = process.argv.indexOf(f); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
-const ENV = arg('--env', 'golden');
 const BASE = arg('--base', 'http://localhost:3017').replace(/\/$/, '');
 const OUT = arg('--out', path.join(os.tmpdir(), 'e2e-meta-resumen'));
 const CHROME = arg('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const MES = arg('--mes', '2026-12'), META = arg('--meta', '350000'), ANALISIS = arg('--analisis', '');
 const GUARDAR = process.argv.includes('--guardar');
-if (GUARDAR && ENV !== 'hit') { console.error('--guardar genera y guarda análisis de verdad (y edita app_config durante la prueba): solo se permite con --env hit.'); process.exit(2); }
-for (const line of fs.readFileSync(path.join(process.cwd(), ENV === 'hit' ? '.env.hit.vercel' : '.env.local'), 'utf8').split('\n')) {
+// --guardar genera y guarda análisis de verdad (y edita app_config durante la prueba): solo HIT, pedido explícito
+// (scripts/_solo-hit.ts). Sin --guardar es solo lectura y sirve contra Golden.
+const ENV = GUARDAR ? soloHit('e2e-meta-resumen.ts', arg('--env', ''), '--env hit --guardar') : arg('--env', 'golden');
+if (!GUARDAR) for (const line of fs.readFileSync(path.join(process.cwd(), ENV === 'hit' ? '.env.hit.vercel' : '.env.local'), 'utf8').split('\n')) {
   const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
   const [k, ...r] = t.split('=');
   if (ENV === 'hit' || !(k.trim() in process.env)) process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');

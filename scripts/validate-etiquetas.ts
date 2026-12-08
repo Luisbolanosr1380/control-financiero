@@ -5,28 +5,17 @@
  * PRERREQUISITO: aplicar supabase/migrations/008_etiquetas_documentos.sql
  * en la base destino (la aplica el usuario — el conector no hace DDL).
  *
- * Uso: npx tsx scripts/validate-etiquetas.ts [golden|hit]
- *   golden (default) → credenciales de .env.local
- *   hit              → base de High Impact Talent
+ * Uso: npx tsx scripts/validate-etiquetas.ts hit
+ *   Crea y borra documentos: solo corre contra HIT (scripts/_solo-hit.ts).
  *
  * Crea documentos de PRUEBA mínimos (factura, factura_in + gasto),
  * los etiqueta, valida todo el ciclo y BORRA todo al final.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 
-// Credenciales por base: golden ← .env.local, hit ← .env.hit.vercel
-// (gitignorado — las llaves NUNCA van en este script).
-const base = process.argv[2] ?? 'golden';
-const ENV_POR_BASE: Record<string, string> = { golden: '.env.local', hit: '.env.hit.vercel' };
-const envFile = ENV_POR_BASE[base];
-if (!envFile) { console.error('Uso: npx tsx scripts/validate-etiquetas.ts [golden|hit]'); process.exit(1); }
-const forzar = base === 'hit';   // hit debe PISAR lo que haya en el entorno
-for (const line of fs.readFileSync(path.join(process.cwd(), envFile), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('=');
-  if (forzar || !(k.trim() in process.env)) process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
+const base = soloHit('validate-etiquetas.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 
 let pass = 0, fail = 0;
 const ok = (cond: boolean, msg: string) => { if (cond) { pass++; console.log(`  🟢 ${msg}`); } else { fail++; console.log(`  🔴 ${msg}`); } };

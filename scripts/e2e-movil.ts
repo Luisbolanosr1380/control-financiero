@@ -25,22 +25,26 @@
  *
  * Uso:
  *   npx tsx --conditions=react-server scripts/e2e-movil.ts --env hit --modo captura --rol auxiliar --base http://localhost:3012
- *   npx tsx --conditions=react-server scripts/e2e-movil.ts --env golden --modo chat --rol lectura --base http://localhost:3011
+ *   npx tsx --conditions=react-server scripts/e2e-movil.ts --env golden --modo resumen --rol lectura --base http://localhost:3011
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { soloHit } from './_solo-hit';
 
 const arg = (f: string, d: string) => { const i = process.argv.indexOf(f); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
-const ENV = arg('--env', 'hit');
 const MODO = arg('--modo', 'captura') as 'chat' | 'captura' | 'escritorio' | 'resumen';
+// captura guarda documentos y chat / escritorio dejan registro de uso de Auros: solo HIT, pedido explícito
+// (scripts/_solo-hit.ts). Solo --modo resumen es de solo lectura y sirve contra Golden.
+const ESCRIBE = MODO !== 'resumen';
+const ENV = ESCRIBE ? soloHit('e2e-movil.ts', arg('--env', ''), `--env hit --modo ${MODO}`) : arg('--env', 'hit');
 const ROL = arg('--rol', MODO === 'chat' ? 'lectura' : 'auxiliar');
 const BASE = arg('--base', 'http://localhost:3000').replace(/\/$/, '');
 const CHROME = arg('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const SHOTS = arg('--capturas', path.join(process.cwd(), '.e2e-movil'));
 
 const envFile = ENV === 'hit' ? '.env.hit.vercel' : '.env.local';
-for (const line of fs.readFileSync(path.join(process.cwd(), envFile), 'utf8').split('\n')) {
+if (!ESCRIBE) for (const line of fs.readFileSync(path.join(process.cwd(), envFile), 'utf8').split('\n')) {
   const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
   const [k, ...r] = t.split('=');
   if (ENV === 'hit' || !(k.trim() in process.env)) process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');

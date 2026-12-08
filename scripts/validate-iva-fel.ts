@@ -12,12 +12,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 
-const BASE = (process.argv[2] ?? 'hit').toLowerCase();
-for (const line of fs.readFileSync(path.join(process.cwd(), BASE === 'hit' ? '.env.hit.vercel' : '.env.local'), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
+const BASE = soloHit('validate-iva-fel.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };
 const rd = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');
