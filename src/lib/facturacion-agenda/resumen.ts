@@ -8,6 +8,7 @@ import { conPrecio, enCola, facturable, montoFacturable, pruebasCubiertas, prueb
 import { servicioPorEstado } from './situacion';
 import { mesGuatemala } from './fecha-resultado';
 import { ESTADOS_EXCLUIDOS, type ExpedienteLocal, type PruebaLocal } from './tipos';
+import type { ResumenEnProceso } from './en-proceso';
 
 export interface GrupoCliente {
   /** `n-<nit>` (mapeado) o `e-<empresa.id>` (sin mapear). */
@@ -33,6 +34,8 @@ export interface GrupoCliente {
   /** 024: pruebas que esperan resultado en la Agenda (informativo). */
   pendientes: number;
   fechaIngresoMasAntigua: string | null;
+  /** «En proceso (al terminar)»: pruebas pendientes de este cliente con su valor estimado (en-proceso.ts). Ausente = nada en proceso. */
+  enProceso?: ResumenEnProceso;
 }
 
 export const claveGrupo = (e: Pick<ExpedienteLocal, 'nitResuelto' | 'empresaIdExterno'>): string => e.nitResuelto ? `n-${e.nitResuelto}` : `e-${e.empresaIdExterno}`;

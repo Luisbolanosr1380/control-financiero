@@ -38,6 +38,8 @@ import { getCentrosCostoActivos, type CentroCosto } from './centros';
 import type { Customer } from '@/lib/types';
 import { calzaPrefijo, indicePagadores, resolverPagador, resumirIntermediarios, sugerirPagador, textoGeneradoPor, type ResumenIntermediario } from '@/lib/facturacion-agenda/intermediarios';
 import { filasIntermediarios, getIntermediarios, intermediarioPorEmpresa, leerPagadores } from './intermediarios';
+import { vistaEnProceso } from './en-proceso';
+import type { ResumenEnProceso } from '@/lib/facturacion-agenda/en-proceso';
 
 const FUENTE = FUENTE_AGENDA;
 
@@ -595,6 +597,8 @@ export interface VistaPorFacturar {
   agregadoEnSql: boolean;
   /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …»). [] sin la 040. */
   intermediarios?: ResumenIntermediario[];
+  /** «En proceso (al terminar)»: el total y los clientes que SOLO tienen trabajo en proceso (no están en `grupos` porque no tienen nada en cola). */
+  enProceso?: { total: ResumenEnProceso; soloEnProceso: GrupoCliente[] };
 }
 
 interface ConteoEstado { estado_tarifa: EstadoTarifa; total: number; en_cola: number; empresas_en_cola: number }
@@ -707,6 +711,7 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
   const vacio: VistaPorFacturar = { grupos: [], kpis: kpisPorFacturar([]), sync: null, total: 0, sinMapear: { expedientes: 0, empresas: 0 }, noFacturan: [], clientes: [], detalles: DETALLES_VACIOS(), agregadoEnSql: false };
   if (!sb) return vacio;
   const [clientes, sync, mapeos, paquetesTodos, filasInt] = await Promise.all([getClientes(), getSyncEstado(), getMapeos().catch(() => [] as ClienteExterno[]), listarPaquetes().catch(() => [] as Paquete[]), filasIntermediarios().catch(() => null)]);
+  const enProc = await vistaEnProceso(arranquePorEmpresa(mapeos)).catch(() => null);
   const paquetesPorNit: Record<string, Paquete[]> = {};
   for (const pq of paquetesTodos) { if (pq.estado === 'cerrado') continue; for (const k of nitsDe(pq)) (paquetesPorNit[k] ??= []).push(pq); }   // 036: el paquete compartido aparece en cada NIT que lo usa
   let r: ResumenRpc | null = null; let enSql = false;
@@ -735,6 +740,15 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
     if (!x) continue;
     x.facturados += Number(f.facturados); x.writebackPendiente += Number(f.writeback_pendiente); x.expedientes += Number(f.facturados);
   }
+  // «En proceso»: cada cliente de la lista lleva lo suyo; los que SOLO tienen trabajo en proceso van aparte (la lista «Facturables» no cambia).
+  const soloEnProceso: GrupoCliente[] = [];
+  for (const g of enProc?.grupos ?? []) {
+    if (!g.nit) continue;   // sin mapear: cuenta en el total como «sin estimar» y se atiende en la pestaña «Sin mapear»
+    const x = porNit.get(g.nit);
+    if (x) { x.enProceso = g; continue; }
+    soloEnProceso.push({ ...base(g.nit, g.empresaIdExterno, g.nombreExterno), fechaIngresoMasAntigua: g.fechaIngresoMasAntigua, enProceso: g });
+  }
+  soloEnProceso.sort((a, b) => (b.enProceso?.valor ?? 0) - (a.enProceso?.valor ?? 0) || a.nombre.localeCompare(b.nombre, 'es'));
   const grupos = [...porNit.values()];   // 030: total_con_iva viene del agregado (suma de precios con IVA por prueba)
   const peso = (g: GrupoCliente) => (g.sinTarifa ? 0 : g.listos ? 1 : 2);
   grupos.sort((a, b) => peso(a) - peso(b) || b.totalSinIva - a.totalSinIva || a.nombre.localeCompare(b.nombre, 'es'));
@@ -763,7 +777,7 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
   const clientesSlim: ClienteSlim[] = clientes.filter(c => c.activo !== false).map(c => slimDe(c, agenda));
   const detalles = DETALLES_VACIOS();
   for (const d of r.detalles ?? []) { const k = d.estado as keyof typeof detalles; if (detalles[k]) detalles[k] = { n: Number(d.n), total: Number(d.total) }; }
-  return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit, intermediarios: resumirIntermediarios(filasInt ?? []) };
+  return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit, intermediarios: resumirIntermediarios(filasInt ?? []), enProceso: enProc ? { total: enProc.total, soloEnProceso } : undefined };
 }
 
 export interface EmpresaSinMapear { empresaIdExterno: string; empresaNombreExterno: string; expedientes: number; fechaMasAntigua: string | null; fechaMasReciente: string | null; /** 040: etiqueta del intermediario (forma B: etiquetada pero todavía sin mapear) */ intermediario?: string | null }

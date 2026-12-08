@@ -27,6 +27,7 @@ import { diaGuatemala, ETIQUETA_FUENTE_FECHA } from '@/lib/facturacion-agenda/fe
 import { etiquetaMes } from '@/lib/facturacion-agenda/produccion';
 import { diferidaVigente } from '@/lib/facturacion-agenda/detalle';
 import { SIN_SOLICITANTE, etiquetaCategoria, etiquetaServicio, etiquetaSolicitante, etiquetaTerritorio, expedienteCumple, filtrosDesdeParams, hayFiltrosPrueba, opcionesFiltros, paramsDeFiltros, pruebasQueCumplen, tituloPropuesto, type FiltrosPrueba } from '@/lib/facturacion-agenda/filtros-detalle';
+import { ETIQUETA_CASO, estimacionEnProceso, marcaEstimado, motivoSinTarifa, pruebasEnProceso, resumirEnProceso, totalEnProceso, EN_PROCESO_CONFIG } from '@/lib/facturacion-agenda/en-proceso';
 import { ETIQUETA_ESTADO_TARIFA, ETIQUETA_WRITEBACK, montoEfectivo, tienePrecioEspecial, type ExpedienteLocal, type PruebaLocal, type WritebackEstado } from '@/lib/facturacion-agenda/tipos';
 import { PrecioEspecialBoton, PrecioEspecialDialogo, PrecioEspecialMonto } from './precio-especial';
 import type { GrupoDetalle } from '@/lib/db/facturacion-agenda';
@@ -101,6 +102,11 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
   const sinTarifa = exps.reduce((n, e) => n + pruebasEnCola(e).filter(p => p.estadoTarifa === 'sin_tarifa').length, 0);
   const sinMapear = exps.reduce((n, e) => n + pruebasEnCola(e).filter(p => p.estadoTarifa === 'cliente_sin_mapear').length, 0);
   const pendientes = exps.flatMap(pruebasPendientes);
+  // «En proceso (al terminar)»: las pruebas pendientes del cliente con su valor estimado (regla única: estimacionEnProceso).
+  const enProcesoFilas = useMemo(() => exps.flatMap(e => pruebasEnProceso(e).map(p => ({ e, p, x: estimacionEnProceso(p, e, hoyGt)! }))).filter(f => f.x)
+    .sort((a, b) => Number(a.x.caso === 'en_riesgo') - Number(b.x.caso === 'en_riesgo') || (b.x.dias ?? -1) - (a.x.dias ?? -1)), [exps, hoyGt]);
+  const enProc = useMemo(() => resumirEnProceso(exps, hoyGt), [exps, hoyGt]);
+  const [verEnProceso, setVerEnProceso] = useState(false);
   const facturados = exps.filter(e => e.facturaId || e.pruebas.some(p => p.facturaId)).length;
   const parciales = exps.filter(e => e.writebackEstado === 'parcial').length;
   const seleccion = useMemo(() => pruebasParaFactura(exps, p => sel.has(p.id)), [exps, sel]);
@@ -162,9 +168,10 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
       {!datos.nit && !datos.noFactura && !formaA && puedeFacturar && <MapearCliente datos={datos} />}
       {!datos.nit && !datos.noFactura && !formaA && !puedeFacturar && <div className="card" role="status" style={{ borderColor: 'var(--wine)', marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}>Esta empresa de la Agenda todavía no está mapeada a un cliente: un admin o contador tiene que mapearla antes de facturar.</div></div>}
 
-      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(6, 1fr)', marginBottom: 14 }}>
+      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(7, 1fr)', marginBottom: 14 }}>
         <div className="kpi" data-kpi="listos"><div className="kpi-label">Cobrable ahora</div><div className="kpi-value">{listos.length}</div><div className="kpi-delta"><span className="vs">prueba{listos.length === 1 ? '' : 's'} con resultado y precio · {exps.filter(enCola).length} candidato{exps.filter(enCola).length === 1 ? '' : 's'} en cola{diferidas.length ? <> · <span className="badge badge-warn" style={{ fontSize: 10 }} data-kpi-diferidas={diferidas.length} title="El cliente pidió cobrarlas el próximo mes: 'Solo cobrable' las esconde hasta entonces">{diferidas.length} diferida{diferidas.length === 1 ? '' : 's'}</span></> : null}</span></div></div>
         <div className="kpi" data-kpi="pendientes" title="Pruebas que esperan resultado en la Agenda: se cobran cuando lo carguen"><div className="kpi-label">Pendiente de resultado</div><div className="kpi-value" style={{ color: 'var(--ink-3)' }}>{pendientes.length}</div><div className="kpi-delta"><span className="vs">{parciales ? `${parciales} candidato${parciales === 1 ? '' : 's'} con cobro parcial` : 'esperan a la Agenda'}</span></div></div>
+        <div className="kpi" data-kpi="en-proceso" role="button" tabIndex={0} aria-expanded={verEnProceso} onClick={() => setVerEnProceso(v => !v)} onKeyDown={ev => { if (ev.key === 'Enter') setVerEnProceso(v => !v); }} style={{ cursor: 'pointer', outline: verEnProceso ? '2px solid var(--ink-3)' : undefined }} title="Lo que ya está agendado o en curso y se va a poder facturar cuando termine. Es un estimado, sin IVA. Clic: ver cada prueba."><div className="kpi-label">En proceso (al terminar)</div><div className="kpi-value" style={{ color: 'var(--ink-3)' }}>{Q(enProc.valor)}</div><div className="kpi-delta"><span className="vs">{enProc.pruebas} prueba{enProc.pruebas === 1 ? '' : 's'} · + {enProc.sinEstimar} sin estimar · {enProc.enRiesgo} en riesgo</span></div></div>
         <div className="kpi" data-kpi="total"><div className="kpi-label">Total sin IVA</div><div className="kpi-value">{Q(totalListo)}</div><div className="kpi-delta"><span className="vs">con IVA {Q(totalListoConIva)}</span></div></div>
         <div className="kpi" data-kpi="sin-tarifa"><div className="kpi-label">Sin tarifa</div><div className="kpi-value" style={{ color: sinTarifa ? 'var(--burnt, #b5651d)' : undefined }}>{sinTarifa}</div><div className="kpi-delta"><span className="vs">{sinTarifa ? 'cargá la tarifa y se resuelve solo' : 'todas con precio'}</span></div></div>
         <div className="kpi" data-kpi="sin-mapear"><div className="kpi-label">{formaA ? 'Falta quién paga' : 'Cliente sin mapear'}</div><div className="kpi-value" style={{ color: sinMapear ? 'var(--wine)' : undefined }}>{sinMapear}</div><div className="kpi-delta"><span className="vs">{formaA ? (sinMapear ? 'asigná quién paga' : 'todos asignados') : sinMapear ? 'mapeá la empresa' : 'mapeado'}</span></div></div>
@@ -190,6 +197,37 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
           {conFiltrosPrueba && <span className="cell-mute" style={{ fontSize: 11.5 }} data-titulo-propuesto={tituloPropuesto(filtrosLista)}>corte: <strong>{tituloPropuesto(filtrosLista) || '—'}</strong></span>}
         </div>
       </div>
+
+      {verEnProceso && (
+        <div className="card" style={{ marginBottom: 12 }} data-seccion="en-proceso">
+          <div className="card-head"><div className="card-title">En proceso · {totalEnProceso(enProc)} prueba{totalEnProceso(enProc) === 1 ? '' : 's'}</div><div className="card-actions"><span className="cell-mute" style={{ fontSize: 11 }}>todavía no se pueden facturar: es lo que viene. <em>Estimado</em> = sin visita todavía, se calcula con el precio metropolitano. Lo que está en riesgo no suma.</span></div></div>
+          <div className="table-scroll">
+            <table className="table">
+              <thead><tr><th>Persona</th><th>Prueba</th><th>Estado en la Agenda</th><th className="num" title="Días corridos desde la fecha de ingreso">Días</th><th className="num">Valor sin IVA</th><th>Caso</th></tr></thead>
+              <tbody>
+                {enProcesoFilas.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', padding: 22, color: 'var(--ink-4)' }}>Este cliente no tiene pruebas en proceso.</td></tr>}
+                {enProcesoFilas.map(({ e, p, x }) => {
+                  const riesgo = x.caso === 'en_riesgo';
+                  const m = x.sinValor ? motivoSinTarifa(p) : null;
+                  return (
+                    <tr key={p.id} data-en-proceso={x.caso} data-estancado={x.estancado ? 'si' : undefined} style={riesgo ? { color: 'var(--ink-4)' } : undefined}>
+                      <td><span className={riesgo ? undefined : 'cell-strong'}>{e.persona || '—'}</span><div className="cell-mute" style={{ fontSize: 11 }}>{e.puesto || e.idExterno}</div></td>
+                      <td>{NOMBRE_SERVICIO[p.servicio] ?? p.servicio}</td>
+                      <td style={{ fontSize: 12 }}>{e.statusProceso || <span className="cell-mute">sin estado</span>}{p.estadoPrueba && p.estadoPrueba !== e.statusProceso ? <div className="cell-mute" style={{ fontSize: 11 }}>prueba: {p.estadoPrueba}</div> : null}</td>
+                      <td className="num">{x.dias ?? '—'}{x.estancado && <span className="badge badge-warn" style={{ fontSize: 9.5, marginLeft: 6 }} title={`Más de ${EN_PROCESO_CONFIG.diasEstancado} días desde el ingreso (${e.fechaIngreso ?? ''}): probablemente está estancada. Sigue sumando al estimado.`}>estancada</span>}</td>
+                      <td className="num">{x.sinValor ? <span className="cell-mute">—</span> : <span style={{ fontStyle: x.estimado ? 'italic' : undefined, textDecoration: riesgo ? 'line-through' : undefined }} title={x.estimado ? p.detalleTarifa : undefined}>{Q(x.valor)}</span>}{x.estimado && <div className="cell-mute" style={{ fontSize: 10.5, fontStyle: 'italic' }}>{marcaEstimado(x.territorio)}</div>}</td>
+                      <td>
+                        <span className={'badge ' + (riesgo ? 'badge-mute' : x.caso === 'sin_estimar' ? (m?.problema ? 'badge-warn' : 'badge-mute') : 'badge-outline')} style={{ fontSize: 10, fontStyle: x.caso === 'estimado' ? 'italic' : undefined }}>{ETIQUETA_CASO[x.caso]}{riesgo ? ' · no suma' : ''}</span>
+                        {m && <span className={'badge ' + (m.problema ? (m.clave === 'falta_tarifa' || m.clave === 'falta_dato' ? 'badge-warn' : 'badge-wine') : 'badge-mute')} style={{ fontSize: 10, marginLeft: 4 }} data-motivo={m.clave} title={p.detalleTarifa || undefined}>{m.etiqueta}</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* FIX OVERFLOW: la tabla desplaza dentro de la tarjeta (no la página); selección + persona fijas a la izquierda, factura a la derecha. */}
       <div className="card" style={{ marginBottom: sel.size ? 70 : 0 }}>
@@ -316,8 +354,8 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, quienPa
           ? (p.estadoTarifa === 'resuelta' && p.montoCalculado !== null
               ? <span className="cell-strong" title={p.detalleTarifa || undefined}>{tienePrecioEspecial(p) ? <PrecioEspecialMonto tarifa={p.montoCalculado} nuevo={montoEfectivo(p) ?? 0} motivo={p.ajusteMotivo ?? ''} cliente={!!p.ajusteMotivoCliente} /> : Q(p.montoCalculado)}{puede && onPrecio && p.situacion === 'cobra' && !p.facturaId && !p.cubiertaPor && !p.detalleId && p.montoCalculado > 0 && <PrecioEspecialBoton onClick={onPrecio} tiene={tienePrecioEspecial(p)} />}{p.aprobada === false && <span className="badge badge-warn" style={{ fontSize: 9, marginLeft: 4 }} title="La tarifa no está aprobada en el tarifario">no aprobada</span>}</span>
               : p.situacion === 'cobra'
-                ? <span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} title={p.detalleTarifa || undefined}>{conQuienPaga && p.estadoTarifa === 'cliente_sin_mapear' ? 'Falta quién paga' : ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>
-                : <span className="cell-mute" title={p.motivo}>—</span>)
+                ? (() => { const m = p.estadoTarifa === 'sin_tarifa' ? motivoSinTarifa(p) : null; return <span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} data-motivo={m?.clave} title={p.detalleTarifa || undefined}>{conQuienPaga && p.estadoTarifa === 'cliente_sin_mapear' ? 'Falta quién paga' : m ? m.etiqueta : ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>; })()
+                : (() => { const m = p.situacion === 'pendiente' ? motivoSinTarifa(p) : null; return m ? <span className={'badge ' + (m.clave === 'en_proceso' ? 'badge-mute' : m.clave === 'falta_tarifa' ? 'badge-warn' : 'badge-wine')} style={{ fontSize: 10 }} data-motivo={m.clave} title={m.clave === 'en_proceso' ? `${m.etiqueta}. ${p.detalleTarifa}` : p.detalleTarifa || undefined}>{m.clave === 'falta_pagador' && conQuienPaga ? 'Falta quién paga' : m.clave === 'en_proceso' ? 'En proceso' : m.etiqueta}</span> : <span className="cell-mute" title={p.motivo}>—</span>; })())
           : (e.estadoTarifa === 'resuelta' && e.montoCalculado !== null
               ? <span className="cell-strong" title={e.detalleTarifa || undefined}>{Q(e.montoCalculado)}</span>
               : <span className={'badge ' + (e.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : e.estadoTarifa === 'excluido_psicometrica' || e.estadoTarifa === 'excluido_no_factura' ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} title={e.detalleTarifa || undefined}>{ETIQUETA_ESTADO_TARIFA[e.estadoTarifa]}</span>)}
