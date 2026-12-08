@@ -7,6 +7,7 @@ import { I } from '@/components/common/icons';
 import { Q, formatDate } from '@/lib/utils';
 import { AGING_BUCKETS, AGING_LABEL, type PendientesCobro, type FacturaPendiente } from '@/lib/db/facturas-pendientes';
 import { GestionCobroModal } from '@/components/facturas/gestion-cobro-modal';
+import { SeguimientoFacturaModal, colorSeguimiento } from '@/components/facturas/seguimiento-factura-modal';
 import type { ResumenGestiones } from '@/lib/db/gestiones-cobro';
 import { ChipEtiqueta } from '@/components/common/etiquetas-chips';
 import type { Etiqueta } from '@/lib/db/etiquetas';
@@ -73,6 +74,7 @@ export function PendientesCobroClient({ data, gestiones, etiquetasFacturas = {} 
   const [sortKey, setSortKey] = useState<SortKey>('diasVencidos');
   const [sortAsc, setSortAsc] = useState(false);
   const [modalCliente, setModalCliente] = useState<{ custId: string; cliente: string } | null>(null);
+  const [modalSeguimiento, setModalSeguimiento] = useState<FacturaPendiente | null>(null);
 
   // F-COBRANZA: promesa vigente de una fila — la específica de la factura
   // pisa a la general del cliente.
@@ -83,7 +85,8 @@ export function PendientesCobroClient({ data, gestiones, etiquetasFacturas = {} 
     if (porCli?.fechaPagoPromesa) return { fecha: porCli.fechaPagoPromesa, vencida: porCli.promesaVencida };
     return null;
   };
-  const ultimaGestionDe = (f: FacturaPendiente) => gestiones.porCliente[f.custId] ?? null;
+  // 8-dic-2026: el seguimiento es POR FACTURA (la última gestión que la nombra), no la del cliente.
+  const ultimaGestionDe = (f: FacturaPendiente) => gestiones.seguimientoPorFactura?.[f.noFactura] ?? null;
 
   const centrosDisponibles = useMemo(
     () => [...new Set(data.filas.flatMap(f => f.centros))].sort(),
@@ -285,7 +288,7 @@ export function PendientesCobroClient({ data, gestiones, etiquetasFacturas = {} 
               {thSort('diasVencidos', 'Días venc.', true)}
               <th>Estatus</th>
               {thSort('pagoPrometido', 'Prometido', true)}
-              <th className="num" style={{ whiteSpace: 'nowrap' }}>Últ. gestión</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Seguimiento</th>
               <th style={{ whiteSpace: 'nowrap' }}>Línea</th>
               <th className="col-acciones" style={{ width: 92, minWidth: 92 }}></th>
             </tr>
@@ -342,13 +345,18 @@ export function PendientesCobroClient({ data, gestiones, etiquetasFacturas = {} 
                     );
                   })()}
                 </td>
-                <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                <td style={{ whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
                   {(() => {
                     const g = ultimaGestionDe(f);
-                    if (!g) return <span style={{ color: 'var(--amber)' }} title="Nunca se ha gestionado — candidata a llamar hoy">nunca</span>;
-                    return <span style={{ color: g.diasDesdeUltima > 7 ? 'var(--amber)' : 'var(--ink-3)' }} title={`Último contacto ${g.ultimaGestion} · ${g.numGestiones} gestiones`}>
-                      {g.diasDesdeUltima === 0 ? 'hoy' : `hace ${g.diasDesdeUltima}d`}
-                    </span>;
+                    const c = colorSeguimiento(g ? g.diasDesdeUltima : null);
+                    return (
+                      <button type="button" onClick={() => setModalSeguimiento(f)}
+                        title={g ? `Última gestión ${g.ultimaGestion} por ${g.ultimoPor || '—'} · ${g.numGestiones} gestión(es) — clic para ver el historial` : 'Sin seguimiento — clic para ver o registrar'}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: g ? 'none' : '1px dashed var(--line-2)', background: c.fondo, color: c.color, borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer' }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 999, background: g ? c.color : 'var(--line-2)' }} />
+                        {c.texto}{g && g.numGestiones > 1 ? ` · ${g.numGestiones}` : ''}
+                      </button>
+                    );
                   })()}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}><LineaBadges centros={f.centros} /></td>
@@ -377,6 +385,16 @@ export function PendientesCobroClient({ data, gestiones, etiquetasFacturas = {} 
           </tbody>
         </table>
       </div>
+
+      {modalSeguimiento && (
+        <SeguimientoFacturaModal
+          noFactura={modalSeguimiento.noFactura}
+          cliente={modalSeguimiento.cliente}
+          saldo={modalSeguimiento.saldo}
+          onRegistrar={() => { const f = modalSeguimiento; setModalSeguimiento(null); setModalCliente({ custId: f.custId, cliente: f.cliente }); }}
+          onClose={() => setModalSeguimiento(null)}
+        />
+      )}
 
       {modalCliente && (
         <GestionCobroModal

@@ -326,14 +326,16 @@ export async function getFichaCobranza(idApp: string): Promise<FichaCobranza | n
 export interface ResumenCobranza {
   porCliente: Record<string, { ultimaGestion: string; diasDesdeUltima: number; numGestiones: number; fechaPagoPromesa?: string; promesaVencida: boolean; proximoSeguimiento?: string }>;
   porFactura: Record<string, { fechaPromesa: string; promesaVencida: boolean }>;
+  /** Seguimiento por número de factura: la última gestión que la menciona (8-dic-2026). */
+  seguimientoPorFactura: Record<string, { ultimaGestion: string; diasDesdeUltima: number; numGestiones: number; ultimoPor: string }>;
 }
 /** Resumen por cliente (id de app) y por número de factura desde el historial nuevo (reemplaza al de gestiones_cobro). */
 export async function getResumenCobranza(): Promise<ResumenCobranza> {
-  const sb = supabase(); const out: ResumenCobranza = { porCliente: {}, porFactura: {} };
+  const sb = supabase(); const out: ResumenCobranza = { porCliente: {}, porFactura: {}, seguimientoPorFactura: {} };
   if (!sb) return out;
   const hoy = obtenerFechaHoyGuatemala();
   const [{ data: evs }, { data: cls }] = await Promise.all([
-    sb.from('cobranza_evento').select('id, cliente_id, tipo, fecha, facturas, fecha_promesa, promesa_estado, proximo_seguimiento, seguimiento_hecho_en').in('tipo', ['gestion', 'promesa']).order('fecha', { ascending: false }).limit(5000),
+    sb.from('cobranza_evento').select('id, cliente_id, tipo, fecha, facturas, fecha_promesa, promesa_estado, proximo_seguimiento, seguimiento_hecho_en, creado_por').in('tipo', ['gestion', 'promesa']).order('fecha', { ascending: false }).limit(5000),
     sb.from('clientes').select('id, airtable_id').limit(5000),
   ]);
   const app = new Map(((cls ?? []) as { id: string; airtable_id: string | null }[]).map(c => [c.id, c.airtable_id ?? c.id]));
@@ -343,6 +345,12 @@ export async function getResumenCobranza(): Promise<ResumenCobranza> {
       const a = out.porCliente[cid];
       if (!a) out.porCliente[cid] = { ultimaGestion: fecha, diasDesdeUltima: Math.max(0, diasEntre(fecha, hoy)), numGestiones: 1, promesaVencida: false, proximoSeguimiento: !r.seguimiento_hecho_en && r.proximo_seguimiento ? String(r.proximo_seguimiento) : undefined };
       else { a.numGestiones++; if (!a.proximoSeguimiento && !r.seguimiento_hecho_en && r.proximo_seguimiento) a.proximoSeguimiento = String(r.proximo_seguimiento); }
+      // Los eventos vienen del más reciente al más viejo: el primero que nombra la factura es su última gestión.
+      for (const nf of (Array.isArray(r.facturas) ? r.facturas.map(String) : [])) {
+        const s = out.seguimientoPorFactura[nf];
+        if (!s) out.seguimientoPorFactura[nf] = { ultimaGestion: fecha, diasDesdeUltima: Math.max(0, diasEntre(fecha, hoy)), numGestiones: 1, ultimoPor: String(r.creado_por ?? '') };
+        else s.numGestiones++;
+      }
     } else if (r.tipo === 'promesa' && (r.promesa_estado === 'pendiente' || r.promesa_estado === 'incumplida') && r.fecha_promesa) {
       const fp = String(r.fecha_promesa), vencida = r.promesa_estado === 'incumplida' || fp < hoy;
       const a = out.porCliente[cid] ?? (out.porCliente[cid] = { ultimaGestion: fecha, diasDesdeUltima: Math.max(0, diasEntre(fecha, hoy)), numGestiones: 0, promesaVencida: false });
@@ -351,4 +359,22 @@ export async function getResumenCobranza(): Promise<ResumenCobranza> {
     }
   }
   return out;
+}
+
+/** Historial de cobranza de UNA factura: los eventos que la nombran + las gestiones generales del cliente (sin facturas). */
+export async function getHistorialFactura(noFactura: string): Promise<{ cliente: string; eventos: EventoCobranza[] }> {
+  const sb = supabase(); if (!sb) return { cliente: '', eventos: [] };
+  const nf = noFactura.trim();
+  const { data: fac } = await sb.from('facturas_clientes').select('cliente_id, clientes(nombre_empresa, razon_social)').eq('no_factura', nf).not('cliente_id', 'is', null).limit(1).maybeSingle();
+  const f = fac as { cliente_id?: string; clientes?: { nombre_empresa?: string | null; razon_social?: string | null } | null } | null;
+  const [{ data: propios, error }, generales] = await Promise.all([
+    sb.from('cobranza_evento').select(SELECT_EVENTO).contains('facturas', [nf]).order('fecha', { ascending: false }).order('created_at', { ascending: false }).limit(500),
+    f?.cliente_id
+      ? sb.from('cobranza_evento').select(SELECT_EVENTO).eq('cliente_id', f.cliente_id).eq('tipo', 'gestion').eq('facturas', '{}').order('fecha', { ascending: false }).limit(100)
+      : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+  ]);
+  if (error) throw new Error(`cobranza_evento: ${error.message}`);
+  const todos = [...((propios ?? []) as Record<string, unknown>[]), ...(((generales as { data: unknown }).data ?? []) as Record<string, unknown>[])].map(rowToEvento);
+  todos.sort((a, b) => b.fecha.localeCompare(a.fecha));
+  return { cliente: String(f?.clientes?.razon_social || f?.clientes?.nombre_empresa || ''), eventos: todos };
 }
