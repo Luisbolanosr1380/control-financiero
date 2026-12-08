@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { DiasCreditoInline } from '@/components/clientes/dias-credito-inline';
 import { getAnalisisClientes } from '@/lib/db/clientes-analisis';
 import { getFacturas } from '@/lib/db/facturas';
 import { getCliente } from '@/lib/db/clientes';
@@ -26,7 +27,7 @@ export default async function ClienteDetallePage({ params }: { params: Promise<{
             <div>
               <div style={{ marginBottom: 6 }}><Link href="/clientes" className="btn btn-ghost" style={{ padding: '3px 8px' }}><I.ChevLeft size={13} /> Volver a clientes</Link></div>
               <h1 className="page-title" style={{ fontSize: 26 }}>{cliente.name}</h1>
-              {cliente.nit && <div className="page-subtitle num" style={{ marginTop: 6 }}>NIT {cliente.nit}</div>}
+              <div className="page-subtitle" style={{ marginTop: 6 }}>{cliente.nit && <span className="num">NIT {cliente.nit} </span>}<DiasCreditoInline clienteId={id} dias={cliente.credit} /></div>
             </div>
           </div>
         )}
