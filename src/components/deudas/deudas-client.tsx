@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid } from 'recharts';
 import { I } from '@/components/common/icons';
@@ -57,6 +57,10 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
   const [categoria, setCategoria] = useState<CategoriaPasivo | ''>(initialCategoria);
   const [search, setSearch] = useState('');
   const [verTodasVencidas, setVerTodasVencidas] = useState(false);
+  // Vista resumida: una fila por acreedor; el detalle (cada cuota) se abre con un clic.
+  const [agrupar, setAgrupar] = useState(true);
+  const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
+  const alternar = (id: string) => setAbiertos(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   // Opciones únicas para filtros
   const tiposDoc = useMemo(() => [...new Set(deudas.map(d => d.tipoDocumento).filter(Boolean))].sort(), [deudas]);
@@ -92,6 +96,65 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
   }, [deudas, estado, tipoDoc, acreedorId, centroId, categoria, search]);
 
   const sumaSaldoFiltrado = rows.reduce((s, d) => s + d.saldoPendiente, 0);
+
+  // Resumen por acreedor sobre lo filtrado: saldo, cuántas cuotas/documentos quedan, la cuota que sigue y hasta cuándo.
+  const grupos = useMemo(() => {
+    const m = new Map<string, { id: string; nombre: string; relacionado: boolean; filas: typeof rows }>();
+    for (const d of rows) {
+      const k = d.acreedorId || `sin:${d.acreedorNombre}`;
+      const g = m.get(k) ?? { id: k, nombre: d.acreedorCorto || d.acreedorNombre || '(sin acreedor)', relacionado: !!d.esParteRelacionada, filas: [] as typeof rows };
+      g.filas.push(d);
+      m.set(k, g);
+    }
+    return [...m.values()].map(g => {
+      // Solo lo que falta pagar: con saldo y no marcado Pagada/Liquidada (hay filas viejas «Pagada» con saldo cargado).
+      const conSaldo = g.filas.filter(d => d.saldoPendiente > 0.01 && !/pagad/i.test(d.estado) && !/liquidada|anulada|saldada/i.test(d.estadoDeuda));
+      const fechas = conSaldo.map(d => (d.fechaVencimientoReal || '').slice(0, 10)).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
+      const proxima = [...conSaldo].filter(d => /^\d{4}-\d{2}-\d{2}/.test(d.fechaVencimientoReal || ''))
+        .sort((a, b) => (a.fechaVencimientoReal || '').localeCompare(b.fechaVencimientoReal || ''))[0];
+      const vencidasG = conSaldo.filter(d => d.vencida || d.diasEnMora > 0);
+      return {
+        ...g,
+        saldo: conSaldo.reduce((t, d) => t + d.saldoPendiente, 0),
+        pendientes: conSaldo.length,
+        cuota: proxima?.saldoPendiente ?? null,
+        proximaFecha: fechas[0] ?? '',
+        ultimaFecha: fechas[fechas.length - 1] ?? '',
+        vencidas: vencidasG.length,
+        moraMax: vencidasG.reduce((mx, d) => Math.max(mx, d.diasEnMora), 0),
+        tipos: [...new Set(g.filas.map(d => d.tipoDocumento).filter(Boolean))],
+      };
+    }).sort((a, b) => (b.vencidas > 0 ? 1 : 0) - (a.vencidas > 0 ? 1 : 0) || b.saldo - a.saldo);
+  }, [rows]);
+
+  const filaDeuda = (d: (typeof rows)[number], anidada = false) => {
+                const morColor = d.diasEnMora > 0 ? 'var(--wine)' : d.diasAVencer <= 7 ? 'var(--burnt)' : 'var(--ink-3)';
+                return (
+                  <tr key={d.id} className="clickable" style={anidada ? { background: 'var(--paper-2)' } : undefined} onClick={() => router.push(`/deudas/${d.id}`)}>
+                    <td className="cell-strong" style={{ overflow: 'hidden' }} title={`${d.nombreDeuda || d.claveDeuda} · ${d.acreedorNombre}`}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {d.esParteRelacionada && <span style={{ flexShrink: 0 }} title="Parte relacionada (socio)">🤝</span>}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.nombreDeuda || d.claveDeuda || d.acreedorNombre}</span>
+                      </div>
+                      <div
+                        onClick={(e) => { e.stopPropagation(); router.push(`/acreedores/${d.acreedorId}`); }}
+                        style={{ fontSize: 11, color: 'var(--ink-4)', cursor: 'pointer', textDecoration: 'underline dotted', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {d.acreedorCorto || d.acreedorNombre}
+                      </div>
+                    </td>
+                    <td><span className="badge badge-outline" style={{ fontSize: 10.5 }}>{d.tipoDocumento || '—'}</span></td>
+                    <td className="num cell-strong">{Q(d.saldoPendiente)}</td>
+                    <td className="num cell-mute">{Q(d.montoOriginal)}</td>
+                    <td className="num cell-mute">{d.pctAvance > 0 ? `${Math.round(d.pctAvance)}%` : '—'}</td>
+                    <td className="num cell-mute" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{d.fechaVencimientoReal ? formatVenc(d.fechaVencimientoReal) : '—'}</td>
+                    <td className="num" style={{ color: morColor, fontWeight: d.diasEnMora > 0 ? 600 : 400 }}>
+                      {d.diasEnMora > 0 ? `+${d.diasEnMora} d` : d.diasAVencer >= 0 ? `${d.diasAVencer} d` : '—'}
+                    </td>
+                    <td style={{ fontSize: 12 }}>{d.semaforoVencimiento || '—'}</td>
+                  </tr>
+                );
+  };
 
   const limpiarFiltros = () => {
     setEstado('todas'); setTipoDoc(''); setAcreedorId(''); setCentroId('');
@@ -349,19 +412,22 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
           <button className="btn btn-ghost" onClick={limpiarFiltros} style={{ fontSize: 11 }}>
             Limpiar
           </button>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--ink-3)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={agrupar} onChange={e => setAgrupar(e.target.checked)} /> Resumen por acreedor
+          </label>
         </div>
 
         <div className="table-wrap" style={{ borderRadius: '0 0 var(--r-3) var(--r-3)', borderTop: 'none' }}>
           <table className="table" style={{ tableLayout: 'fixed' }}>
             <thead>
               <tr>
-                <th>Deuda</th>
+                <th>{agrupar ? 'Acreedor' : 'Deuda'}</th>
                 <th style={{ width: 130 }}>Tipo</th>
                 <th className="num" style={{ width: 120 }}>Saldo</th>
-                <th className="num" style={{ width: 120 }}>Monto original</th>
-                <th className="num" style={{ width: 90 }}>Avance</th>
-                <th className="num" style={{ width: 110 }}>Vencimiento</th>
-                <th className="num" style={{ width: 100 }}>Mora</th>
+                <th className="num" style={{ width: 120 }}>{agrupar ? 'Cuota' : 'Monto original'}</th>
+                <th className="num" style={{ width: 90 }}>{agrupar ? 'Registros' : 'Avance'}</th>
+                <th className="num" style={{ width: 110 }}>{agrupar ? 'Próximo pago' : 'Vencimiento'}</th>
+                <th className="num" style={{ width: agrupar ? 130 : 100 }}>{agrupar ? 'Atraso' : 'Mora'}</th>
                 <th style={{ width: 120 }}>Semáforo</th>
               </tr>
             </thead>
@@ -378,32 +444,39 @@ export function DeudasClient({ deudas, kpis, acreedores, centros, initialCategor
                     <div style={{ fontSize: 13 }}>No hay deudas que coincidan con el filtro</div>
                   )}
                 </td></tr>
-              ) : rows.map(d => {
-                const morColor = d.diasEnMora > 0 ? 'var(--wine)' : d.diasAVencer <= 7 ? 'var(--burnt)' : 'var(--ink-3)';
+              ) : !agrupar ? rows.map(d => filaDeuda(d)) : grupos.map(g => {
+                const abierto = abiertos.has(g.id);
                 return (
-                  <tr key={d.id} className="clickable" onClick={() => router.push(`/deudas/${d.id}`)}>
-                    <td className="cell-strong" style={{ overflow: 'hidden' }} title={`${d.nombreDeuda || d.claveDeuda} · ${d.acreedorNombre}`}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {d.esParteRelacionada && <span style={{ flexShrink: 0 }} title="Parte relacionada (socio)">🤝</span>}
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.nombreDeuda || d.claveDeuda || d.acreedorNombre}</span>
-                      </div>
-                      <div
-                        onClick={(e) => { e.stopPropagation(); router.push(`/acreedores/${d.acreedorId}`); }}
-                        style={{ fontSize: 11, color: 'var(--ink-4)', cursor: 'pointer', textDecoration: 'underline dotted', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                      >
-                        {d.acreedorCorto || d.acreedorNombre}
-                      </div>
-                    </td>
-                    <td><span className="badge badge-outline" style={{ fontSize: 10.5 }}>{d.tipoDocumento || '—'}</span></td>
-                    <td className="num cell-strong">{Q(d.saldoPendiente)}</td>
-                    <td className="num cell-mute">{Q(d.montoOriginal)}</td>
-                    <td className="num cell-mute">{d.pctAvance > 0 ? `${Math.round(d.pctAvance)}%` : '—'}</td>
-                    <td className="num cell-mute" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{d.fechaVencimientoReal ? formatVenc(d.fechaVencimientoReal) : '—'}</td>
-                    <td className="num" style={{ color: morColor, fontWeight: d.diasEnMora > 0 ? 600 : 400 }}>
-                      {d.diasEnMora > 0 ? `+${d.diasEnMora} d` : d.diasAVencer >= 0 ? `${d.diasAVencer} d` : '—'}
-                    </td>
-                    <td style={{ fontSize: 12 }}>{d.semaforoVencimiento || '—'}</td>
-                  </tr>
+                  <Fragment key={g.id}>
+                    <tr className="clickable" onClick={() => alternar(g.id)} style={{ background: abierto ? 'var(--olive-bg)' : undefined }}>
+                      <td className="cell-strong" style={{ overflow: 'hidden' }} title={g.nombre}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                          <span style={{ flexShrink: 0, width: 12, color: 'var(--ink-4)' }}>{abierto ? '▾' : '▸'}</span>
+                          {g.relacionado && <span style={{ flexShrink: 0 }} title="Parte relacionada">🤝</span>}
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{g.nombre}</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-4)', marginTop: 2, paddingLeft: 18 }}>
+                          {g.pendientes} {g.pendientes === 1 ? 'cuota pendiente' : 'cuotas pendientes'}
+                          {g.ultimaFecha ? ` · último pago aprox. ${formatVenc(g.ultimaFecha)}` : ''}
+                          {!g.id.startsWith('sin:') && (
+                            <span onClick={(e) => { e.stopPropagation(); router.push(`/acreedores/${g.id}`); }}
+                              style={{ marginLeft: 8, cursor: 'pointer', textDecoration: 'underline dotted' }}>ver acreedor</span>
+                          )}
+                        </div>
+                      </td>
+                      <td><span className="badge badge-outline" style={{ fontSize: 10.5 }}>{g.tipos.length === 1 ? g.tipos[0] : `${g.tipos.length} tipos`}</span></td>
+                      <td className="num cell-strong">{Q(g.saldo)}</td>
+                      <td className="num cell-mute" title="Monto de la próxima cuota o documento">{g.cuota !== null ? `${Q(g.cuota)} c/u` : '—'}</td>
+                      <td className="num cell-mute">{g.filas.length}</td>
+                      <td className="num cell-mute" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }} title="Próximo vencimiento">{g.proximaFecha ? formatVenc(g.proximaFecha) : 'sin fecha'}</td>
+                      <td className="num" style={{ color: g.vencidas ? 'var(--wine)' : 'var(--ink-3)', fontWeight: g.vencidas ? 600 : 400 }}>
+                        {g.vencidas ? `Atrasado ${g.vencidas} ${g.vencidas === 1 ? 'cuota' : 'cuotas'}` : '—'}
+                        {g.vencidas > 0 && <div style={{ fontSize: 10.5, fontWeight: 400 }}>la más vieja, +{g.moraMax} d</div>}
+                      </td>
+                      <td style={{ fontSize: 12 }}>{g.vencidas ? 'Atrasado' : g.proximaFecha ? 'Al día' : 'Sin fecha de pago'}</td>
+                    </tr>
+                    {abierto && g.filas.map(d => filaDeuda(d, true))}
+                  </Fragment>
                 );
               })}
             </tbody>
