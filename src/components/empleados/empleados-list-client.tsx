@@ -312,7 +312,7 @@ export function EmpleadosListClient({ empleados, kpis, centros, planillaPorCC, r
       </div>
 
       {openCrear && (
-        <ModalEmpleadoForm modo="crear" centros={centros} departamentos={departamentos} onClose={() => setOpenCrear(false)} />
+        <ModalEmpleadoForm modo="crear" centros={centros} departamentos={departamentos} empresas={opcionesEmpresas} onClose={() => setOpenCrear(false)} />
       )}
     </div>
   );

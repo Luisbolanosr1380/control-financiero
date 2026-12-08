@@ -8,18 +8,24 @@ import { I } from '@/components/common/icons';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
 import { crearEmpleadoAction, editarEmpleadoAction } from '@/app/(app)/empleados/actions';
 import type { Empleado } from '@/lib/db/empleados';
+import { EMPRESAS_EMPLEADORAS_LEGACY } from '@/lib/empleados/empresa';
 
 interface Props {
   modo: 'crear' | 'editar';
   empleado?: Empleado;
   centros: Array<{ id: string; nombre: string }>;
   departamentos: string[];
+  /** Empresas que pueden emplear (catálogo). Si no viene, se usan las legacy. */
+  empresas?: readonly string[];
   onClose: () => void;
 }
 
-const TIPOS_CONTRATO = ['Indefinido', 'Plazo fijo', 'Por obra', 'Honorarios'] as const;
+// «SERVICIOS PROFESIONALES» = honorarios (factura): sin IGSS ni prestaciones (lib/empleados/contrato.ts).
+const TIPOS_CONTRATO = ['CONTRATO INDEFINIDO', 'Plazo fijo', 'Por obra', 'SERVICIOS PROFESIONALES'] as const;
+const ETIQUETA_CONTRATO: Record<string, string> = { 'CONTRATO INDEFINIDO': 'Indefinido (planilla)', 'SERVICIOS PROFESIONALES': 'Servicios profesionales / honorarios (factura)' };
+const BANCOS_GT = ['Banco Industrial', 'Banrural', 'BAM', 'BAC Credomatic', 'G&T Continental', 'Banco Promerica', 'Banco Inmobiliario', 'Bantrab', 'Banco Ficohsa', 'Interbanco', 'Vivibanco', 'Banco Azteca', 'Banco de Antigua', 'Banco Internacional', 'Crédito Hipotecario Nacional (CHN)'];
 
-export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, onClose }: Props) {
+export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, empresas = EMPRESAS_EMPLEADORAS_LEGACY, onClose }: Props) {
   const router = useRouter();
   const [nombre, setNombre]               = useState(empleado?.nombre ?? '');
   const [numeroDocumento, setNoDoc]       = useState(empleado?.numeroDocumento ?? '');
@@ -31,6 +37,13 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, onCl
   const [bonificacion, setBonificacion]   = useState((empleado?.bonificacionIncentivo ?? 250).toFixed(2));
   const [bonoVariable, setBonoVariable]   = useState((empleado?.bonoVariable ?? 0).toFixed(2));
   const [cuentaBancaria, setCuentaBancaria] = useState(empleado?.cuentaBancaria ?? '');
+  const [banco, setBanco]                 = useState(empleado?.bancoNombre ?? '');
+  const [empresa, setEmpresa]             = useState(empleado?.empresaEmpleadora ?? empresas[0] ?? '');
+  const [puesto, setPuesto]               = useState(empleado?.idPuesto ?? '');
+  const [sede, setSede]                   = useState(empleado?.sede ?? '');
+  // El valor actual siempre aparece en la lista, aunque venga con otro nombre del sistema viejo.
+  const opcionesContrato = tipoContrato && !(TIPOS_CONTRATO as readonly string[]).includes(tipoContrato) ? [tipoContrato, ...TIPOS_CONTRATO] : [...TIPOS_CONTRATO];
+  const opcionesEmpresa = empresa && !empresas.includes(empresa) ? [empresa, ...empresas] : [...empresas];
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -60,6 +73,11 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, onCl
         bonificacionIncentivo: parseNum(bonificacion),
         bonoVariable: parseNum(bonoVariable),
         cuentaBancaria: cuentaBancaria.trim() || undefined,
+        // El banco se guarda como texto; si no cambió, no se reescribe (puede ser un record-id viejo).
+        bancoId: banco.trim() && banco.trim() !== (empleado?.bancoNombre ?? '') ? banco.trim() : undefined,
+        empresaEmpleadora: empresa || undefined,
+        idPuesto: puesto.trim() || undefined,
+        sede: sede.trim() || undefined,
       };
       const res = modo === 'crear'
         ? await crearEmpleadoAction(payload)
@@ -135,11 +153,25 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, onCl
                 {centros.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
               </select>
             </div>
-            <div className="field" style={{ margin: 0, gridColumn: '1 / -1' }}>
+            <div className="field" style={{ margin: 0 }}>
+              <label className="label">Empresa que lo emplea</label>
+              <select className="input" value={empresa} onChange={(e) => setEmpresa(e.target.value)} disabled={loading}>
+                {opcionesEmpresa.map(x => <option key={x} value={x}>{x}</option>)}
+              </select>
+            </div>
+            <div className="field" style={{ margin: 0 }}>
               <label className="label">Tipo de contrato</label>
               <select className="input" value={tipoContrato} onChange={(e) => setTipoContrato(e.target.value)} disabled={loading}>
-                {TIPOS_CONTRATO.map(t => <option key={t} value={t}>{t}</option>)}
+                {opcionesContrato.map(t => <option key={t} value={t}>{ETIQUETA_CONTRATO[t] ?? t}</option>)}
               </select>
+            </div>
+            <div className="field" style={{ margin: 0 }}>
+              <label className="label">Puesto</label>
+              <input type="text" className="input" value={puesto} onChange={(e) => setPuesto(e.target.value)} disabled={loading} />
+            </div>
+            <div className="field" style={{ margin: 0 }}>
+              <label className="label">Sede</label>
+              <input type="text" className="input" value={sede} onChange={(e) => setSede(e.target.value)} disabled={loading} />
             </div>
 
             <div style={{ gridColumn: '1 / -1', fontSize: 11, color: 'var(--ink-4)', letterSpacing: '0.06em', textTransform: 'uppercase', marginTop: 4 }}>
@@ -156,6 +188,11 @@ export function ModalEmpleadoForm({ modo, empleado, centros, departamentos, onCl
             <div className="field" style={{ margin: 0 }}>
               <label className="label">Bono variable mensual (Q)</label>
               <input type="text" inputMode="decimal" className="input num" value={bonoVariable} onChange={(e) => setBonoVariable(e.target.value)} disabled={loading} />
+            </div>
+            <div className="field" style={{ margin: 0 }}>
+              <label className="label">Banco</label>
+              <input type="text" className="input" list="bancos-gt" value={banco} onChange={(e) => setBanco(e.target.value)} disabled={loading} placeholder="Banco Industrial, Banrural…" />
+              <datalist id="bancos-gt">{BANCOS_GT.map(b => <option key={b} value={b} />)}</datalist>
             </div>
             <div className="field" style={{ margin: 0 }}>
               <label className="label">Cuenta bancaria</label>

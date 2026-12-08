@@ -240,7 +240,7 @@ export async function getEmpleados(filtros: EmpleadosFiltros = {}): Promise<Empl
         fechaIngreso,
         fechaSalida:    String(f[FE.FECHA_SAL] ?? '') || undefined,
         motivoSalida:   String(f[FE.MOTIVO_SAL] ?? '') || undefined,
-        sede:           Array.isArray(f[FE.SEDE]) ? (f[FE.SEDE] as string[]).join(', ') : undefined,
+        sede:           Array.isArray(f[FE.SEDE]) ? (f[FE.SEDE] as string[]).join(', ') : (String(f[FE.SEDE] ?? '').trim() || undefined),
         idPuesto:       String(f[FE.ID_PUESTO] ?? '') || undefined,
         departamento:   String(f[FE.DEPTO] ?? '') || 'Sin departamento',
         tipoContrato,
@@ -264,7 +264,8 @@ export async function getEmpleados(filtros: EmpleadosFiltros = {}): Promise<Empl
         costoXHora:             honorarios ? (salarioMensual ? salarioMensual / 240 : 0) : num(f[FE.COSTO_HORA]),
 
         bancoId:      bancoId || undefined,
-        bancoNombre:  bancoId ? bancoNombrePorId.get(bancoId) : undefined,
+        // 8-dic-2026: desde la ficha el banco se guarda como TEXTO ("Banco Industrial"); el record-id legacy sigue resolviendo.
+        bancoNombre:  bancoId ? (bancoNombrePorId.get(bancoId) ?? bancoId) : undefined,
         cuentaBancaria: String(f[FE.CUENTA] ?? '') || undefined,
 
         acreedorVinculadoId,
@@ -570,6 +571,8 @@ export interface CrearEmpleadoInput {
   bonoVariable?: number;
   bancoId?: string;
   cuentaBancaria?: string;
+  /** Empresa que lo emplea (catálogo empresas_relacionadas). */
+  empresaEmpleadora?: string;
 }
 
 export interface EditarEmpleadoInput extends Partial<CrearEmpleadoInput> {
@@ -607,6 +610,7 @@ export async function crearEmpleado(input: CrearEmpleadoInput): Promise<Empleado
         // el mapper de lectura espera el record-id del banco en este campo
         banco: input.bancoId ?? null,
         cuenta_bancaria: input.cuentaBancaria ?? null,
+        ...(input.empresaEmpleadora ? { empresa_empleadora: input.empresaEmpleadora } : {}),
       });
       return { ok: true, empleadoId: res.airtable_id, mensaje: `Empleado ${nombre} creado.` };
     } catch (err) {
@@ -666,6 +670,8 @@ export async function editarEmpleado(id: string, input: EditarEmpleadoInput): Pr
       if (typeof input.bonoVariable === 'number')           cambios.bono_variable = input.bonoVariable;
       if (input.bancoId)                 cambios.banco = input.bancoId;
       if (input.cuentaBancaria)          cambios.cuenta_bancaria = input.cuentaBancaria;
+      if (input.sede)                    cambios.sede = input.sede;
+      if (input.empresaEmpleadora)       cambios.empresa_empleadora = input.empresaEmpleadora;
       if (Object.keys(cambios).length === 0) return { ok: false, error: 'Sin cambios.' };
 
       // recomputar la fórmula materializada si cambió algún componente
