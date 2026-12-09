@@ -20,6 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import Module, { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { cargarEnvHit } from './_solo-hit';
 import React, { createElement } from 'react';
 import { listaHabiles } from '../src/lib/meta/calendario';
 import { type CrudoMeta, type FacturaCruda, type PruebaCruda } from '../src/lib/meta/datos';
@@ -328,7 +329,7 @@ async function dbHit(): Promise<Db> {
     let db: Db;
     if (MODO === 'local') db = await dbLocal();
     else {
-      for (const line of rd('.env.hit.vercel').split('\n')) { const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue; const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, ''); }
+      cargarEnvHit('validate-meta-resumen.ts');   // solo HIT (scripts/_solo-hit.ts)
       db = await dbHit();
     }
     console.log(`\nC. Base · ${db.nombre}`);

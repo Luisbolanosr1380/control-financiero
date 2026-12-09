@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { cargarEnvHit } from './_solo-hit';
 import { diasHabiles, esHabil, habilDe, listaHabiles, pascua, pesoHabil, sumarDias } from '../src/lib/meta/calendario';
 import { prepararDatos, r2, type CrudoMeta, type FacturaCruda, type PruebaCruda, type TarifaCruda } from '../src/lib/meta/datos';
 import { armarEscenario, avancePlan, calcularBase, calcularRitmo, escenariosArmados, etiquetaFraccion, nivelesCero, planDesdeEscenario, supuestosPorDefecto, validarPlan, type PlanMes } from '../src/lib/meta/escenarios';
@@ -255,7 +256,7 @@ async function dbLocal(): Promise<Db> {
     let db: Db;
     if (MODO === 'local') db = await dbLocal();
     else {
-      for (const line of rd('.env.hit.vercel').split('\n')) { const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue; const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, ''); }
+      cargarEnvHit('validate-meta.ts');   // solo HIT (scripts/_solo-hit.ts)
       db = await dbHit();
     }
     console.log(`\nC. Base · ${db.nombre}`);
