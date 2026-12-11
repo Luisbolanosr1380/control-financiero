@@ -2,6 +2,7 @@ import { exigirPagina } from '@/lib/auth/guard';
 import { factorajeDisponible, getFactorajes, type Factoraje } from '@/lib/db/factoraje';
 import { getAcreedores } from '@/lib/db/deudas';
 import { getCentrosCosto } from '@/lib/db/centros';
+import { getBancosActivos } from '@/lib/db/bancos';
 import { GENERAR_ASIENTO_FACTORAJE } from '@/lib/factoraje/asiento-config';
 import { FactorajeClient } from '@/components/factoraje/factoraje-client';
 
@@ -19,9 +20,10 @@ export default async function FactorajePage({ searchParams }: { searchParams: Pr
   if (disponible) {
     try { factorajes = await getFactorajes(); } catch { factorajes = []; }
   }
-  const [acreedores, centros] = await Promise.all([
+  const [acreedores, centros, bancos] = await Promise.all([
     getAcreedores().catch(() => []),
     getCentrosCosto().catch(() => []),
+    getBancosActivos().catch(() => []),
   ]);
   return (
     <FactorajeClient
@@ -31,6 +33,7 @@ export default async function FactorajePage({ searchParams }: { searchParams: Pr
       acreedores={acreedores}
       centros={centros.map(c => ({ id: c.id, nombre: c.nombre }))}
       asientoHabilitado={GENERAR_ASIENTO_FACTORAJE}
+      cuentasBanco={bancos.map(b => b.nombreCuenta).filter(Boolean)}
     />
   );
 }

@@ -18,6 +18,7 @@ import type { Cesion, EstadoCesion, Factoraje } from '@/lib/db/factoraje';
 import type { AsientoFactorajePreview } from '@/lib/factoraje/asiento-config';
 import { cambiarEstadoCesionAction, contabilizarFactorajeAction, previewAsientoFactorajeAction } from '@/app/(app)/factoraje/actions';
 import { ModalCederFacturas } from './modal-ceder-facturas';
+import { ModalBase } from '@/components/conciliacion/modal-base';
 
 interface Props {
   disponible: boolean;
@@ -26,6 +27,8 @@ interface Props {
   acreedores: Acreedor[];
   centros: Array<{ id: string; nombre: string }>;
   asientoHabilitado: boolean;
+  /** Cuentas bancarias (nombre) para registrar el pago de la deuda al marcar una factura «Pagada». */
+  cuentasBanco?: string[];
 }
 
 const ESTADO_CLS: Record<EstadoCesion, string> = { Cedida: 'badge-warn', Liberada: 'badge-mute', Recomprada: 'badge-outline', Pagada: 'badge-olive' };
@@ -47,7 +50,7 @@ function cuandoToca(fecha: string, hoy: string): { txt: string; cls: string; atr
   return { txt: `En ${d} días`, cls: d <= 7 ? 'badge-warn' : 'badge-outline', atrasado: false };
 }
 
-export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreedores, centros, asientoHabilitado }: Props) {
+export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreedores, centros, asientoHabilitado, cuentasBanco = [] }: Props) {
   const router = useRouter();
   const puede = usePuede();
   const puedeGestionar = puede('factoraje');
@@ -103,7 +106,13 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
     } finally { setBusy(null); }
   };
 
+  // «Pagada» abre un diálogo: cómo se pagó, para registrar el pago en la deuda del factoraje.
+  const [pagando, setPagando] = useState<{ c: Cesion; modo: 'cliente' | 'debito'; cuenta: string; fecha: string; nota: string } | null>(null);
+  const cuentaPorDefecto = (fin: string) => cuentasBanco.find(x => fin.toLowerCase().includes('industrial') ? /industrial/i.test(x) : fin.toLowerCase().includes('banrural') ? /banrural/i.test(x) : false) ?? cuentasBanco[0] ?? '';
+  const hoyGTx = () => new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
+
   const cambiar = (c: Cesion, estado: Exclude<EstadoCesion, 'Cedida'>) => {
+    if (estado === 'Pagada') { setPagando({ c, modo: 'cliente', cuenta: cuentaPorDefecto(fact?.financiador ?? ''), fecha: hoyGTx(), nota: '' }); return; }
     const txt = { Liberada: 'Liberar (vuelve a estar disponible para ceder)', Recomprada: 'Marcar como recomprada (le pagamos al banco y la factura vuelve a ser nuestra)', Pagada: 'Marcar como pagada (el cliente pagó al banco o el banco ya hizo el débito)' }[estado];
     const nota = window.prompt(`${txt} — factura ${c.noFactura} (${Q(c.montoCedido)}).\nNota (opcional):`);
     if (nota === null) return;
@@ -319,6 +328,45 @@ export function FactorajeClient({ disponible, factorajes, seleccionadoId, acreed
           onClose={() => setModal(null)}
           onCreado={(id) => { setModal(null); router.push(`/factoraje?f=${encodeURIComponent(id)}`); router.refresh(); }}
         />
+      )}
+      {pagando && fact && (
+        <ModalBase titulo={`Factura ${pagando.c.noFactura} pagada`} ancho={520} onClose={() => setPagando(null)}
+          pie={<>
+            <button className="btn btn-ghost" onClick={() => setPagando(null)} disabled={busy === pagando.c.id}>Cancelar</button>
+            <button className="btn btn-primary" disabled={busy === pagando.c.id || !pagando.cuenta || !pagando.fecha} onClick={() => {
+              const p = pagando; setPagando(null);
+              correr(p.c.id, () => cambiarEstadoCesionAction({ cesionId: p.c.id, estado: 'Pagada', nota: p.nota, pago: { modo: p.modo, cuentaBancoName: p.cuenta, fecha: p.fecha } }));
+            }}>Marcar pagada y registrar el pago</button>
+          </>}>
+          <div style={{ display: 'grid', gap: 12, fontSize: 13 }}>
+            <div style={{ color: 'var(--ink-3)' }}>
+              Se registra en la deuda del factoraje un pago por lo cedido ({Q(pagando.c.montoCedido)}), con tope en su saldo ({Q(fact.saldoPendiente)}). Así el factoraje deja de aparecer como pendiente.
+            </div>
+            <div style={{ display: 'grid', gap: 6 }}>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="radio" checked={pagando.modo === 'cliente'} onChange={() => setPagando({ ...pagando, modo: 'cliente' })} />
+                <span><strong>El cliente le pagó al banco</strong><br /><span style={{ color: 'var(--ink-4)', fontSize: 12 }}>No sale dinero nuestro: se registra como compensación.</span></span>
+              </label>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="radio" checked={pagando.modo === 'debito'} onChange={() => setPagando({ ...pagando, modo: 'debito' })} />
+                <span><strong>El banco lo debitó de nuestra cuenta</strong><br /><span style={{ color: 'var(--ink-4)', fontSize: 12 }}>Salida de dinero: se registra como débito domiciliado.</span></span>
+              </label>
+            </div>
+            <div style={{ display: 'grid', gap: 10, gridTemplateColumns: '1fr 1fr' }}>
+              <label style={{ display: 'grid', gap: 4 }}>Cuenta
+                <select className="input" value={pagando.cuenta} onChange={e => setPagando({ ...pagando, cuenta: e.target.value })}>
+                  {cuentasBanco.map(x => <option key={x} value={x}>{x}</option>)}
+                </select>
+              </label>
+              <label style={{ display: 'grid', gap: 4 }}>Fecha del pago
+                <input className="input" type="date" value={pagando.fecha} onChange={e => setPagando({ ...pagando, fecha: e.target.value })} />
+              </label>
+            </div>
+            <label style={{ display: 'grid', gap: 4 }}>Nota (opcional)
+              <input className="input" value={pagando.nota} onChange={e => setPagando({ ...pagando, nota: e.target.value })} />
+            </label>
+          </div>
+        </ModalBase>
       )}
       {modal === 'ceder' && fact && (
         <ModalCederFacturas factoraje={fact} onClose={() => setModal(null)} onListo={() => { setModal(null); router.refresh(); }} />

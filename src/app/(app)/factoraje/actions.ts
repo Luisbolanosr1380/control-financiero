@@ -30,7 +30,7 @@ export async function cederFacturasAction(input: { factorajeId: string; items: A
   return r;
 }
 
-export async function cambiarEstadoCesionAction(input: { cesionId: string; estado: Exclude<EstadoCesion, 'Cedida'>; nota?: string }): Promise<Resultado> {
+export async function cambiarEstadoCesionAction(input: { cesionId: string; estado: Exclude<EstadoCesion, 'Cedida'>; nota?: string; pago?: import('@/lib/db/factoraje').PagoCesion }): Promise<Resultado> {
   const permiso = await autorizar('factoraje');
   if (!permiso.ok) return { ok: false, error: permiso.error };
   const r = await cambiarEstadoCesion({ ...input, usuario: permiso.email });

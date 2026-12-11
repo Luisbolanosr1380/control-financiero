@@ -346,7 +346,7 @@ export async function getAcreedores(): Promise<Acreedor[]> {
  * Num_Pagos sí cuenta records bien, pero el de monto está mal apuntado.
  * Esto nos vuelve independientes de la configuración del rollup.
  */
-async function getTotalPagadoPorDeuda(): Promise<Map<string, { suma: number; count: number }>> {
+export async function getTotalPagadoPorDeuda(): Promise<Map<string, { suma: number; count: number }>> {
   if (dataSource('pagos_proveedores') === 'supabase') {
     try {
       const recs = await sbPagosRecords();
