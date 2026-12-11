@@ -75,6 +75,10 @@ export async function getFactorajes(): Promise<Factoraje[]> {
     fetchAll<Row>('acreedores', { select: 'id, airtable_id, nombre_acreedor, nombre_legal' }),
     cargarCesiones(),
   ]);
+  // 11-dic-2026: el saldo sale de los PAGOS (igual que en Deudas). La columna saldo_pendiente no la actualiza nadie al
+  // registrar un pago; leyéndola, un factoraje pagado seguía «atrasado».
+  const { getTotalPagadoPorDeuda } = await import('./deudas');
+  const pagados = await getTotalPagadoPorDeuda();
   const acr = new Map(acreedores.map(a => [s(a.id), a]));
   const porDeuda = new Map<string, Cesion[]>();
   for (const c of cesiones) porDeuda.set(c.deudaUuid, [...(porDeuda.get(c.deudaUuid) ?? []), c]);
@@ -87,7 +91,11 @@ export async function getFactorajes(): Promise<Factoraje[]> {
       financiador: s(a?.nombre_acreedor || a?.nombre_legal).trim() || '—', financiadorId: s(a?.airtable_id),
       conRecurso: d.con_recurso === true, reservaPct: n(d.reserva_pct), comisionPct: n(d.tasa_comision_pct), interesPct: n(d.interes_anual_pct),
       fechaEmision: s(d.fecha_emision), fechaVencimiento: s(d.fecha_vencimiento), plazoDias: dias(s(d.fecha_emision), s(d.fecha_vencimiento)),
-      montoOriginal: r2(n(d.monto_original)), saldoPendiente: r2(n(d.saldo_pendiente)), estadoDeuda: s(d.estado_deuda) || s(d.estado),
+      ...(() => {
+        const p = pagados.get(s(d.airtable_id));
+        const saldo = p && p.count > 0 ? Math.max(0, n(d.monto_original) - p.suma) : n(d.saldo_pendiente);
+        return { montoOriginal: r2(n(d.monto_original)), saldoPendiente: r2(saldo), estadoDeuda: saldo <= 0.01 ? 'Liquidada' : (s(d.estado_deuda) || s(d.estado)) };
+      })(),
       cesiones: ces, totalCedidoActivo: r2(activas.reduce((t, c) => t + c.montoCedido, 0)), numCedidas: activas.length,
     };
   }).sort((x, y) => (x.estadoDeuda === y.estadoDeuda ? y.fechaEmision.localeCompare(x.fechaEmision) : x.estadoDeuda.localeCompare(y.estadoDeuda)));
@@ -211,8 +219,13 @@ export async function cederFacturas(args: {
   }
 }
 
-/** Liberar / recomprar / marcar pagada: solo desde 'Cedida'. Abre el candado. */
-export async function cambiarEstadoCesion(args: { cesionId: string; estado: Exclude<EstadoCesion, 'Cedida'>; usuario: string; nota?: string }): Promise<Resultado> {
+/** 11-dic-2026: al marcar «Pagada», cómo se pagó (para registrar el pago en la deuda del factoraje). */
+export interface PagoCesion { modo: 'cliente' | 'debito'; cuentaBancoName: string; fecha: string }
+
+/** Liberar / recomprar / marcar pagada: solo desde 'Cedida'. Abre el candado.
+ *  «Pagada» con `pago`: además registra en la deuda del factoraje un pago por lo cedido (tope: el saldo), así el
+ *  factoraje deja de figurar como pendiente/atrasado. Antes solo cambiaba la cesión y la deuda seguía igual. */
+export async function cambiarEstadoCesion(args: { cesionId: string; estado: Exclude<EstadoCesion, 'Cedida'>; usuario: string; nota?: string; pago?: PagoCesion }): Promise<Resultado> {
   const sb = supabase();
   if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
   if (!(['Liberada', 'Recomprada', 'Pagada'] as string[]).includes(args.estado)) return { ok: false, error: 'Estado inválido.' };
@@ -224,6 +237,10 @@ export async function cambiarEstadoCesion(args: { cesionId: string; estado: Excl
     .eq('id', args.cesionId).eq('estado', 'Cedida');   // condición = sin carreras
   if (error) return { ok: false, error: error.message };
   if (!count) return { ok: false, error: 'La cesión cambió de estado mientras tanto. Recargá.' };
+  if (args.estado === 'Pagada' && args.pago) {
+    const r = await registrarPagoDeCesion(args.cesionId, args.pago, args.nota);
+    return r.ok ? { ok: true, mensaje: `Factura pagada. ${r.mensaje}` } : { ok: true, mensaje: `Factura marcada pagada, pero el pago de la deuda no se registró: ${r.error}. Registralo desde «Ver deuda».` };
+  }
   return { ok: true, mensaje: `Factura ${args.estado.toLowerCase()}${args.estado === 'Liberada' ? ': vuelve a estar disponible para ceder' : ''}.` };
 }
 
@@ -236,4 +253,30 @@ export async function getPreviewAsiento(factorajeId: string): Promise<{ ok: true
     interesPct: f.interesPct, plazoDias: f.plazoDias, conRecurso: f.conRecurso,
   };
   return { ok: true, preview: previewAsientoAdelanto(terminos, '1-1-2-x (banco receptor del adelanto)'), terminos };
+}
+
+/** Registra en la deuda del factoraje el pago que corresponde a una cesión pagada: min(monto cedido, saldo de la deuda). */
+export async function registrarPagoDeCesion(cesionId: string, pago: PagoCesion, nota?: string): Promise<{ ok: true; mensaje: string } | { ok: false; error: string }> {
+  const sb = supabase();
+  if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(pago.fecha)) return { ok: false, error: 'Fecha inválida.' };
+  const { data: c } = await sb.from('factoraje_facturas').select('monto_cedido, deuda_id, deudas(airtable_id), facturas_clientes(no_factura)').eq('id', cesionId).maybeSingle();
+  const row = c as { monto_cedido?: number; deudas?: { airtable_id?: string } | null; facturas_clientes?: { no_factura?: string } | null } | null;
+  const deudaApp = row?.deudas?.airtable_id;
+  if (!row || !deudaApp) return { ok: false, error: 'No se encontró la deuda del factoraje.' };
+  const { getDeudaPorId } = await import('./deudas');
+  const deuda = await getDeudaPorId(deudaApp);
+  if (!deuda) return { ok: false, error: 'No se encontró la deuda del factoraje.' };
+  const monto = r2(Math.min(n(row.monto_cedido), deuda.saldoPendiente));
+  if (!(monto > 0.009)) return { ok: true, mensaje: 'La deuda del factoraje ya estaba saldada.' };
+  const nf = s(row.facturas_clientes?.no_factura);
+  const { registrarPagoDeuda } = await import('./pagos-deudas');
+  const r = await registrarPagoDeuda({
+    deudaId: deudaApp, fecha: pago.fecha, montoTotal: monto,
+    metodo: pago.modo === 'cliente' ? 'Compensación' : 'Domiciliado',
+    cuentaBancoName: pago.cuentaBancoName,
+    referencia: `Factoraje · factura ${nf}`,
+    notas: `${pago.modo === 'cliente' ? 'El cliente pagó la factura al banco' : 'El banco debitó de nuestra cuenta'} (factura ${nf} pagada)${nota?.trim() ? ' · ' + nota.trim() : ''}`,
+  });
+  return r.ok ? { ok: true, mensaje: r.mensaje } : { ok: false, error: r.error };
 }
