@@ -16,17 +16,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { soloHit } from './_solo-hit';
 
 const arg = (f: string, d: string) => { const i = process.argv.indexOf(f); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
-const ENV = arg('--env', 'hit');
+const ENV = soloHit('e2e-sin-mapear.ts', arg('--env', ''), '--env hit');   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 const BASE = arg('--base', 'http://localhost:3012').replace(/\/$/, '');
 const CHROME = arg('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
-const envFile = ENV === 'hit' ? '.env.hit.vercel' : '.env.local';
-for (const line of fs.readFileSync(path.join(process.cwd(), envFile), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('=');
-  if (ENV === 'hit' || !(k.trim() in process.env)) process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };
 const SLUG = (process.env.EMPRESA_SLUG || 'golden').toLowerCase();

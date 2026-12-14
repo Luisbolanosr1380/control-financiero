@@ -10,21 +10,14 @@
  *  2. ATOMICIDAD: se fuerza un fallo a mitad → nada quedó escrito.
  *  3. IDEMPOTENCIA donde aplica (asiento duplicado → rechazo sin duplicar).
  *
- * Uso:  npx tsx scripts/validate-writes.ts
+ * Uso:  npx tsx scripts/validate-writes.ts hit   (escribe: solo HIT)
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 
-const envFile = path.join(process.cwd(), '.env.local');
-if (fs.existsSync(envFile)) {
-  for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
-    const t = line.trim();
-    if (!t || t.startsWith('#') || !t.includes('=')) continue;
-    const [k, ...rest] = t.split('=');
-    if (!(k in process.env)) process.env[k.trim()] = rest.join('=').trim().replace(/^"|"$/g, '');
-  }
-}
+soloHit('validate-writes.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 // Staging: TODO lee y escribe Supabase durante esta corrida.
 process.env.DATA_SOURCE_FORCE = 'supabase';
 process.env.WRITE_SOURCE_FORCE = 'supabase';

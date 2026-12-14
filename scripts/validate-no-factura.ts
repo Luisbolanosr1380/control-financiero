@@ -12,18 +12,13 @@
  *     aunque una tenga el espacio; createFactura guarda el número recortado.
  *     Si la 012 ya está aplicada, el trigger recorta al insertar y se dice.
  *
- * Uso: npx tsx --conditions=react-server scripts/validate-no-factura.ts [hit|golden] [--sin-e2e]
+ * Uso: npx tsx --conditions=react-server scripts/validate-no-factura.ts hit [--sin-e2e]
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 
-const base = (process.argv[2] && !process.argv[2].startsWith('--')) ? process.argv[2] : 'hit';
-const envFile = base === 'hit' ? '.env.hit.vercel' : '.env.local';
-for (const line of fs.readFileSync(path.join(process.cwd(), envFile), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('=');
-  if (base === 'hit' || !(k.trim() in process.env)) process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
+const base = soloHit('validate-no-factura.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };
 const fin = () => { console.log(`\n== ${pass} 🟢 / ${fail} 🔴 ==\n`); process.exit(fail ? 1 : 0); };

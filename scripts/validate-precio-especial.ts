@@ -23,15 +23,13 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { cargarEnvHit } from './_solo-hit';
 import type { ExpedienteLocal, PruebaLocal } from '../src/lib/facturacion-agenda/tipos';
 
-const BASE = (process.argv[2] ?? 'hit').toLowerCase();
-if (BASE !== 'hit' && BASE !== 'local') { console.error('Este validador siembra datos: solo corre contra HIT o contra un Postgres local en memoria (local).'); process.exit(2); }
+const BASE = (process.argv[2] ?? '').toLowerCase();
+if (BASE !== 'hit' && BASE !== 'local') { console.error(`⛔ validate-precio-especial.ts siembra datos: solo corre contra HIT (hit) o contra un Postgres en memoria (local), nunca contra Golden. Recibí «${BASE}». Uso: npx tsx scripts/validate-precio-especial.ts hit | local`); process.exit(2); }
 const SOLO_LIMPIAR = process.argv.includes('--solo-limpiar'), SIN_HIT = process.argv.includes('--sin-hit');
-if (BASE === 'hit') for (const line of fs.readFileSync(path.join(process.cwd(), '.env.hit.vercel'), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
+if (BASE === 'hit') cargarEnvHit('validate-precio-especial.ts');   // solo HIT (scripts/_solo-hit.ts)
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };
 const rd = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');

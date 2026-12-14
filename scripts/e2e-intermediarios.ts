@@ -12,23 +12,20 @@
  *   5. «Quitar la asignación» → vuelve a «Falta asignar» (también el que entró por el alias).
  * Siembra con el prefijo INTE- por la capa de datos de la app y limpia todo al terminar (también el usuario de Clerk).
  *
- * Uso: npx tsx scripts/e2e-intermediarios.ts --base http://localhost:3022 [--out /ruta/capturas] [--solo-limpiar]
+ * Uso: npx tsx scripts/e2e-intermediarios.ts --env hit --base http://localhost:3022 [--out /ruta/capturas] [--solo-limpiar]
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import Module from 'node:module';
+import { soloHit } from './_solo-hit';
 import type { ExpedienteAgenda } from '../src/lib/facturacion-agenda/tipos';
 
 const arg = (f: string, d: string) => { const i = process.argv.indexOf(f); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const BASE = arg('--base', 'http://localhost:3022').replace(/\/$/, '');
 const OUT = arg('--out', '');
 const CHROME = arg('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
-// Siempre HIT: este E2E escribe. Los valores de .env.hit.vercel pisan lo que haya en el ambiente.
-for (const line of fs.readFileSync(path.join(process.cwd(), '.env.hit.vercel'), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
+soloHit('e2e-intermediarios.ts', arg('--env', ''), '--env hit');   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 const vacio = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-interm-')), 'vacio.cjs'); fs.writeFileSync(vacio, 'module.exports = {};');
 const resolver = (Module as unknown as { _resolveFilename: (...a: unknown[]) => string })._resolveFilename;
 (Module as unknown as { _resolveFilename: (...a: unknown[]) => string })._resolveFilename = function (this: unknown, req: unknown, ...rest: unknown[]) { return req === 'server-only' ? vacio : resolver.call(this, req, ...rest); };

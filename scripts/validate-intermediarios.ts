@@ -27,13 +27,16 @@ import path from 'node:path';
 import os from 'node:os';
 import Module, { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { cargarEnvHit } from './_solo-hit';
 import type { ExpedienteAgenda } from '../src/lib/facturacion-agenda/tipos';
 import type { Tarifa } from '../src/lib/tarifario/lookup';
 import type { ContextoPrecio } from '../src/lib/facturacion-agenda/mapeo';
 
 const BASE = (process.argv[2] ?? 'local').toLowerCase();
 if (!['local', 'hit', 'golden'].includes(BASE)) { console.error('Uso: validate-intermediarios.ts local | hit | golden'); process.exit(2); }
-if (BASE !== 'local') for (const line of fs.readFileSync(path.join(process.cwd(), BASE === 'hit' ? '.env.hit.vercel' : '.env.local'), 'utf8').split('\n')) {
+// hit ESCRIBE (parte D): credenciales por la guarda. golden es SOLO LECTURA (parte G).
+if (BASE === 'hit') cargarEnvHit('validate-intermediarios.ts');
+else if (BASE === 'golden') for (const line of fs.readFileSync(path.join(process.cwd(), '.env.local'), 'utf8').split('\n')) {
   const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
   const [k, ...r] = t.split('='); process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
 }

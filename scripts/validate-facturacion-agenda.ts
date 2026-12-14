@@ -28,19 +28,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { soloHit } from './_solo-hit';
 
-const base = (process.argv[2] ?? 'hit').toLowerCase();
-// Este validador ESCRIBE (siembra, corre el sync contra un doble y borra facturacion_sync_estado): solo HIT. Antes,
-// cualquier argumento que no fuera `hit` (por ejemplo `local`) caía en .env.local, que es Golden (8-dic-2026).
-if (base !== 'hit') { console.error(`validate-facturacion-agenda.ts escribe en la base: solo corre contra HIT (recibí "${base}"). Uso: npx tsx scripts/validate-facturacion-agenda.ts hit`); process.exit(2); }
+const base = soloHit('validate-facturacion-agenda.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 const CONSERVAR = process.argv.includes('--conservar');
 const SOLO_LIMPIAR = process.argv.includes('--solo-limpiar');
-const envFile = base === 'hit' ? '.env.hit.vercel' : '.env.local';
-for (const line of fs.readFileSync(path.join(process.cwd(), envFile), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('=');
-  if (base === 'hit' || !(k.trim() in process.env)) process.env[k.trim()] = r.join('=').trim().replace(/^"|"$/g, '');
-}
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };
 const rd = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');

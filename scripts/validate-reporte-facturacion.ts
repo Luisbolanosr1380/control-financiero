@@ -1,7 +1,7 @@
 /**
  * F-REPORTE-FACTURACION — seed + validación del reporte de facturación emitida.
  *
- * Uso: npx tsx scripts/validate-reporte-facturacion.ts
+ * Uso: npx tsx scripts/validate-reporte-facturacion.ts hit   (escribe: solo HIT)
  *
  * (1) Seed idempotente: artículo del centro de ayuda (por slug) + ítem
  *     de roadmap (por título).
@@ -16,11 +16,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { soloHit } from './_solo-hit';
 
-for (const line of fs.readFileSync(path.join(process.cwd(), '.env.local'), 'utf8').split('\n')) {
-  const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue;
-  const [k, ...r] = t.split('='); if (!(k in process.env)) process.env[k.trim()] = r.join('=').trim();
-}
+soloHit('validate-reporte-facturacion.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 
 let pass = 0, fail = 0;
 const ok = (cond: boolean, msg: string) => { if (cond) { pass++; console.log(`  🟢 ${msg}`); } else { fail++; console.log(`  🔴 ${msg}`); } };
