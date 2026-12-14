@@ -9,12 +9,17 @@ import { I } from '@/components/common/icons';
 import { anularFacturaAction } from '@/app/(app)/facturacion/[id]/actions';
 import type { InvoiceStatus } from '@/lib/types';
 import type { MotivoAnulacion } from '@/lib/db/facturas';
+import { lineaPreviaLiberacion, resumenLiberacion } from '@/lib/facturacion-agenda/liberacion';
 
 const MOTIVOS: MotivoAnulacion[] = ['Error en datos', 'Cancelación del cliente', 'Refacturación'];
+
+/** 044: lo que se libera al anular o refacturar (procesos y pruebas de la Agenda ligados a la factura, y sus detalles). */
+export interface PreviaLiberacion { procesos: number; pruebas: number; detalles: number }
 
 interface Props {
   noFactura: string;
   status: InvoiceStatus;
+  liberacion?: PreviaLiberacion | null;
 }
 
 const ESTADO_LABEL: Partial<Record<InvoiceStatus, string>> = {
@@ -26,7 +31,7 @@ const ESTADO_LABEL: Partial<Record<InvoiceStatus, string>> = {
   emitida:       'Emitida',
 };
 
-function AnularFacturaButtonInner({ noFactura, status }: Props) {
+function AnularFacturaButtonInner({ noFactura, status, liberacion = null }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [motivo, setMotivo] = useState('');
@@ -53,6 +58,7 @@ function AnularFacturaButtonInner({ noFactura, status }: Props) {
         <ConfirmModal
           noFactura={noFactura}
           status={status}
+          liberacion={liberacion}
           advertenciaReforzada={advertenciaReforzada}
           motivo={motivo}
           setMotivo={setMotivo}
@@ -67,6 +73,9 @@ function AnularFacturaButtonInner({ noFactura, status }: Props) {
               const accion = motivoTipo === 'Refacturación' ? 'refacturada' : 'anulada';
               if (res.ok) {
                 toast.success(`Factura ${noFactura} ${accion} · ${res.recordsActualizados} línea(s)`);
+                // 044: resultado de la liberación y del aviso a la Agenda (confirmados / pendientes / omitidos) y del correo
+                if (res.liberacion) { const t = resumenLiberacion(res.liberacion); (t.atencion ? toast.warning : toast.success)(t.texto, { duration: 14000 }); }
+                else if (res.liberacionError) toast.warning(`La factura quedó ${accion}, pero sus procesos NO se liberaron: ${res.liberacionError} Abrí la factura y usá «Liberar procesos».`, { duration: 14000 });
                 setOpen(false);
                 setMotivo('');
                 setMotivoTipo('');
@@ -96,6 +105,7 @@ function AnularFacturaButtonInner({ noFactura, status }: Props) {
 interface ConfirmProps {
   noFactura: string;
   status: InvoiceStatus;
+  liberacion: PreviaLiberacion | null;
   advertenciaReforzada: boolean;
   motivo: string;
   setMotivo: (v: string) => void;
@@ -106,7 +116,7 @@ interface ConfirmProps {
   onConfirm: () => void;
 }
 
-function ConfirmModal({ noFactura, status, advertenciaReforzada, motivo, setMotivo, motivoTipo, setMotivoTipo, loading, onClose, onConfirm }: ConfirmProps) {
+function ConfirmModal({ noFactura, status, liberacion, advertenciaReforzada, motivo, setMotivo, motivoTipo, setMotivoTipo, loading, onClose, onConfirm }: ConfirmProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !loading) onClose(); };
     window.addEventListener('keydown', onKey);
@@ -161,6 +171,12 @@ function ConfirmModal({ noFactura, status, advertenciaReforzada, motivo, setMoti
             La factura pasará a <strong>{motivoTipo === 'Refacturación' ? 'REFACTURADO' : 'ANULADO'}</strong> en Airtable. Se actualizan <strong>todas las líneas</strong> que comparten este NO.FACTURA. La factura quedará fuera de KPIs y listados activos. <span style={{ color: 'var(--ink-4)' }}>No se puede des-anular desde la app (se hace manual en Airtable si hace falta).</span>
           </p>
 
+          {liberacion && liberacion.pruebas > 0 && (
+            <div data-previa-liberacion={liberacion.pruebas} style={{ padding: '10px 14px', marginBottom: 14, border: '1px solid var(--line-2)', borderRadius: 'var(--r-2)', background: 'var(--bg-2)', fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.5 }}>
+              <strong>{lineaPreviaLiberacion(liberacion.procesos, liberacion.pruebas, liberacion.detalles)}</strong> El detalle se cierra y no se reusa: para facturar de nuevo se arma un detalle nuevo. Se avisa a la Agenda y, por correo, a facturación.
+            </div>
+          )}
+
           <div className="field" style={{ marginBottom: 12 }}>
             <label className="label" htmlFor="motivo-tipo-anular">Motivo de anulación (opcional)</label>
             <select
@@ -176,7 +192,7 @@ function ConfirmModal({ noFactura, status, advertenciaReforzada, motivo, setMoti
             </select>
             {motivoTipo === 'Refacturación' && (
               <div style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 4, lineHeight: 1.5 }}>
-                Esta factura quedará marcada como <strong>REFACTURADA</strong>. Tendrás que emitir la nueva factura por separado (todavía no la genera el sistema).
+                Esta factura quedará marcada como <strong>REFACTURADA</strong>. Tendrás que emitir la nueva factura por separado{liberacion && liberacion.pruebas > 0 ? ': desde Por facturar, con un detalle nuevo' : ' (todavía no la genera el sistema)'}.
               </div>
             )}
           </div>

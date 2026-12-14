@@ -31,10 +31,10 @@ export const FORMAS_PAGO = ['transferencia', 'cheque', 'deposito'] as const;
 export type FormaPago = (typeof FORMAS_PAGO)[number];
 export const ETIQUETA_FORMA_PAGO: Record<FormaPago, string> = { transferencia: 'Transferencia', cheque: 'Cheque', deposito: 'Depósito' };
 
-export type TipoEvento = 'gestion' | 'promesa' | 'correo_enviado' | 'correo_recibido' | 'correo_copiado' | 'factura_emitida' | 'cobro_recibido' | 'detalle_enviado' | 'detalle_aprobado' | 'detalle_observaciones' | 'cambio_condicion';
+export type TipoEvento = 'gestion' | 'promesa' | 'correo_enviado' | 'correo_recibido' | 'correo_copiado' | 'factura_emitida' | 'cobro_recibido' | 'detalle_enviado' | 'detalle_aprobado' | 'detalle_observaciones' | 'cambio_condicion' | /** 044 */ 'factura_anulada' | 'factura_refacturada';
 export const ETIQUETA_TIPO_EVENTO: Record<TipoEvento, string> = {
   gestion: 'Gestión', promesa: 'Promesa de pago', correo_enviado: 'Correo enviado', correo_recibido: 'Correo del cliente', correo_copiado: 'Correo (copia al buzón)',
-  factura_emitida: 'Factura emitida', cobro_recibido: 'Cobro recibido', detalle_enviado: 'Detalle enviado', detalle_aprobado: 'Detalle aprobado', detalle_observaciones: 'Detalle con observaciones', cambio_condicion: 'Cambio de condición',
+  factura_emitida: 'Factura emitida', cobro_recibido: 'Cobro recibido', detalle_enviado: 'Detalle enviado', detalle_aprobado: 'Detalle aprobado', detalle_observaciones: 'Detalle con observaciones', cambio_condicion: 'Cambio de condición', factura_anulada: 'Factura anulada', factura_refacturada: 'Factura refacturada',
 };
 export type EstadoPromesa = 'pendiente' | 'cumplida' | 'incumplida' | 'reprogramada';
 export const ETIQUETA_PROMESA: Record<EstadoPromesa, string> = { pendiente: 'pendiente', cumplida: 'cumplida', incumplida: 'incumplida', reprogramada: 'reprogramada' };

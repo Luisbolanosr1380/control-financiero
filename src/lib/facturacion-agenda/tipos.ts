@@ -195,6 +195,9 @@ export interface ExpedienteLocal {
   cobroWritebackDetalle: string | null;
   /** 019: detalle de facturación (pre-liquidación) que lo reserva. */
   detalleId: string | null;
+  /** 044: última factura anulada / refacturada de la que se liberó (volvió a Por facturar) y el aviso a la Agenda. */
+  liberadoDe?: string | null; liberadoEn?: string | null; liberadoPor?: string | null;
+  liberacionEstado?: 'pendiente' | 'confirmado' | 'conflicto' | 'error' | 'omitido' | 'no_requiere' | null; liberacionDetalle?: string | null;
   updatedAt: string | null;
 }
 

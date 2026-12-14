@@ -1,9 +1,9 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
 import { currentUser } from '@clerk/nextjs/server';
 import {
-  anularFactura,
   editarFacturaNoContable,
   type AnularFacturaResult,
   type EditarFacturaResult,
@@ -27,6 +27,8 @@ import {
   type RegistrarCobroInput, type RegistrarCobroResult, type AnularCobroResult,
 } from '@/lib/db/cobros';
 import { notificarCobroAgenda } from '@/lib/db/facturacion-agenda';
+import { anularFacturaYLiberar, liberarFactura, reintentarAvisoLiberacion } from '@/lib/db/liberar-factura';
+import type { AvisoAgendaLiberacion, ResultadoLiberacion } from '@/lib/facturacion-agenda/liberacion';
 import {
   uploadAttachment,
   CONSTANCIA_FIELD_ID,
@@ -52,6 +54,23 @@ function revalidarTodo() {
   revalidatePath('/notas-credito');           // F-045
 }
 
+/** 044: al liberar, los procesos vuelven a Por facturar y cambia el historial de cobranza del cliente. */
+function revalidarLiberacion() {
+  revalidatePath('/por-facturar');
+  revalidatePath('/por-facturar', 'layout');
+  revalidatePath('/cobranza', 'layout');
+}
+
+/** 044: base pública del deploy para los enlaces del correo de aviso (APP_URL si está; si no, el host de la petición). */
+async function baseUrlPublica(): Promise<string> {
+  const fija = String(process.env.APP_URL ?? '').split(',')[0].trim().replace(/\/$/, '');
+  if (/^https?:\/\//.test(fija)) return fija;
+  const h = await headers();
+  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
+  const proto = h.get('x-forwarded-proto') ?? (host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https');
+  return `${proto}://${host}`;
+}
+
 export async function anularFacturaAction(
   noFactura: string,
   motivo?: string,
@@ -59,9 +78,32 @@ export async function anularFacturaAction(
 ): Promise<AnularResult> {
   const permiso = await autorizar('anular');
   if (!permiso.ok) return { ok: false, noFactura, recordsActualizados: 0, recordsTotal: 0, error: permiso.error };
-  const result = await anularFactura(noFactura, motivo, motivoTipo);
-  if (result.ok || result.recordsActualizados > 0) revalidarTodo();
+  // 044: anular o refacturar libera el detalle (procesos de vuelta en Por facturar, aviso a la Agenda y correo).
+  const result = await anularFacturaYLiberar(noFactura, motivo, motivoTipo, { actor: permiso.email, liberar: { baseUrl: await baseUrlPublica() } });
+  if (result.ok || result.recordsActualizados > 0) { revalidarTodo(); revalidarLiberacion(); }
   return result;
+}
+
+/**
+ * 044 · «Liberar procesos» de una factura que YA está anulada o refacturada y todavía tiene procesos de la Agenda
+ * ligados (anuladas antes de la 044, o una liberación que falló). La RPC rechaza una factura viva.
+ */
+export async function liberarProcesosFacturaAction(noFactura: string): Promise<{ ok: true; liberacion: ResultadoLiberacion | null } | { ok: false; error: string }> {
+  const permiso = await autorizar('anular');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await liberarFactura(noFactura, permiso.email, { baseUrl: await baseUrlPublica() });
+  if (!r.ok) return { ok: false, error: r.error };
+  revalidarTodo(); revalidarLiberacion();
+  return r;
+}
+
+/** 044 · «Reintentar aviso a la Agenda»: vuelve a leer los expedientes liberados sin confirmar y reenvía el PENDIENTE. */
+export async function reintentarAvisoLiberacionAction(noFactura: string): Promise<{ ok: true; agenda: AvisoAgendaLiberacion } | { ok: false; error: string }> {
+  const permiso = await autorizar('anular');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const agenda = await reintentarAvisoLiberacion(noFactura, permiso.email);
+  revalidarTodo(); revalidarLiberacion();
+  return { ok: true, agenda };
 }
 
 /**

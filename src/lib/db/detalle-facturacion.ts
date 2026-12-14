@@ -10,7 +10,7 @@
 import { supabase } from '@/lib/supabase/client';
 import { rpc } from '@/lib/supabase/writes';
 import { nitComparable } from '@/lib/clientes/nit';
-import { documentoDetalle, transicionValida, type CanalAprobacion, type DetalleFacturacion, type DocumentoDetalle, type EstadoDetalle, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
+import { detalleCerrado, documentoDetalle, transicionValida, type CanalAprobacion, type DetalleFacturacion, type DocumentoDetalle, type EstadoDetalle, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
 import { montoEfectivo, montoSinIvaDe, type ExpedienteLocal } from '@/lib/facturacion-agenda/tipos';
 import { emitirFacturaAgenda, generadoPorDe, listarExpedientesLocal, pruebasDeDetalle, type EmitirResult } from './facturacion-agenda';
 import type { PruebaLocal } from '@/lib/facturacion-agenda/tipos';
@@ -29,6 +29,7 @@ interface Row {
   aprobada_en: string | null; aprobado_por: string | null; aprobado_canal: CanalAprobacion | null;
   factura_id: string | null; factura_app_id: string | null; no_factura: string | null; facturado_en: string | null;
   anulada_en: string | null; anulada_por: string | null; motivo_anulacion: string | null; notas: string | null; updated_at: string | null;
+  /** 044 */ anulada_por_factura?: string | null;
   /** 028 */ titulo?: string | null; dirigido_a?: string | null;
   /** 029 */ version?: number | null; destinatarios?: string[] | null; respondido_en?: string | null; respondido_por_nombre?: string | null; respondido_por_cargo?: string | null; respondido_por_correo?: string | null; firma_png?: string | null; documento_hash?: string | null;
 }
@@ -39,6 +40,7 @@ const rowToDetalle = (r: Row): DetalleFacturacion => ({
   aprobadaEn: r.aprobada_en, aprobadoPor: r.aprobado_por ?? '', aprobadoCanal: r.aprobado_canal,
   facturaId: r.factura_id, facturaAppId: r.factura_app_id, noFactura: r.no_factura, facturadoEn: r.facturado_en,
   anuladaEn: r.anulada_en, anuladaPor: r.anulada_por ?? '', motivoAnulacion: r.motivo_anulacion ?? '', notas: r.notas ?? '', updatedAt: r.updated_at,
+  anuladaPorFactura: r.anulada_por_factura ?? null,
   titulo: r.titulo ?? '', dirigidoA: r.dirigido_a ?? '',
   version: Number(r.version ?? 1), destinatarios: Array.isArray(r.destinatarios) ? r.destinatarios.map(String) : [],
   respondidoEn: r.respondido_en ?? null, respondidoPorNombre: r.respondido_por_nombre ?? '', respondidoPorCargo: r.respondido_por_cargo ?? '', respondidoPorCorreo: r.respondido_por_correo ?? '',
@@ -126,6 +128,17 @@ export async function getDetalleBasico(id: string): Promise<DetalleFacturacion |
 
 export interface LinkDetalle { id: string; version: number; creadoEn: string; expiraEn: string; revocadoEn: string | null; abiertoEn: string | null; usadoEn: string | null; vigente: boolean; /** 031: hash de la red de quien envió (sus aperturas no cuentan) */ creadorIpHash: string | null }
 export interface EnvioDetalle { id: string; version: number; tipo: 'envio' | 'aviso'; destinatarios: string[]; cc: string[]; asunto: string; modo: string; resultado: string; error: string; enviadoPor: string; createdAt: string }
+/** 044: renglón histórico de un detalle cerrado por anulación de su factura (de factura_detalle_expediente). */
+export interface LineaHistorica { id: string; idExterno: string; persona: string; resultado: string; categoria: string; territorio: string; /** sin IVA */ monto: number; liberadoEn: string | null; liberadoPor: string }
+
+/** 044: lo que cubría un detalle cerrado por la anulación de la factura `noFactura` (vacío sin la 044). */
+export async function historicoDeDetalleCerrado(noFactura: string | null | undefined): Promise<LineaHistorica[]> {
+  const sb = supabase(); const nf = String(noFactura ?? '').trim(); if (!sb || !nf) return [];
+  const { data, error } = await sb.from('factura_detalle_expediente').select('id, id_externo, persona, tipo_prueba, resultado, categoria, territorio, monto, liberado_en, liberado_por').eq('no_factura', nf).not('liberado_en', 'is', null).order('persona').order('tipo_prueba').limit(1000);
+  if (error) return [];
+  return ((data ?? []) as Record<string, unknown>[]).map(r => ({ id: String(r.id), idExterno: String(r.id_externo ?? ''), persona: String(r.persona ?? ''), resultado: String(r.resultado ?? r.tipo_prueba ?? ''), categoria: String(r.categoria ?? ''), territorio: String(r.territorio ?? ''), monto: Number(r.monto ?? 0), liberadoEn: r.liberado_en ? String(r.liberado_en) : null, liberadoPor: String(r.liberado_por ?? '') }));
+}
+
 export interface DetalleCompleto {
   detalle: DetalleFacturacion; expedientes: ExpedienteLocal[]; /** 024: las pruebas reservadas en el detalle */ pruebas: PruebaLocal[]; documento: DocumentoDetalle;
   clienteNombre: string; clienteAppId: string | null; centros: CentroCosto[]; empresaNombreExterno: string;
@@ -139,6 +152,8 @@ export interface DetalleCompleto {
   links: LinkDetalle[]; aperturas: AperturaLink[];
   /** 037: historial de precios especiales de las pruebas del detalle (el más nuevo primero). Sin la 037 → []. */
   ajustes: AjustePrecio[];
+  /** 044: detalle cerrado por anulación de su factura: lo que cubría (renglones históricos de la factura anulada). No son montos vigentes. */
+  historico?: LineaHistorica[];
 }
 
 const rowToRespuesta = (r: Record<string, unknown>): RespuestaDetalle => ({ id: String(r.id), version: Number(r.version), componenteId: String(r.componente_id), decision: r.decision as RespuestaDetalle['decision'], nota: String(r.nota ?? ''), respuestaGolden: String(r.respuesta_golden ?? ''), createdAt: String(r.created_at ?? '') });
@@ -217,7 +232,9 @@ export async function getDetalle(id: string): Promise<DetalleCompleto | null> {
   // Una facturada conserva detalle_id en sus pruebas (histórico); una anulada las liberó (la lista queda vacía).
   const c = clientes.find(x => x.activo !== false && nitComparable(x.nit) === detalle.nit) ?? clientes.find(x => nitComparable(x.nit) === detalle.nit);
   const generadoPor = await generadoPorDe(expedientes);   // 040: observación interna «Generado por: …»
-  return { detalle, expedientes, pruebas, generadoPor, documento: documentoDetalle(expedientes, pruebas), clienteNombre: c?.name ?? expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? `NIT ${detalle.nit}`, clienteAppId: c?.id ?? null, centros, empresaNombreExterno: expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? '', respuestas, link, links, envios, correosCliente, aperturas, archivos, ajustes };
+  // 044: cerrado por anulación de su factura → sus pruebas ya no son de él; se muestra lo que cubría como histórico
+  const historico = detalle.estado === 'anulada_por_factura' ? await historicoDeDetalleCerrado(detalle.anuladaPorFactura ?? detalle.noFactura) : [];
+  return { historico, detalle, expedientes, pruebas, generadoPor, documento: documentoDetalle(expedientes, pruebas), clienteNombre: c?.name ?? expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? `NIT ${detalle.nit}`, clienteAppId: c?.id ?? null, centros, empresaNombreExterno: expedientes.find(e => e.empresaNombreExterno)?.empresaNombreExterno ?? '', respuestas, link, links, envios, correosCliente, aperturas, archivos, ajustes };
 }
 
 export async function listarDetalles(f: { nit?: string; estados?: EstadoDetalle[]; limite?: number } = {}): Promise<DetalleFacturacion[]> {
@@ -244,7 +261,7 @@ async function transicion(id: string, a: EstadoDetalle, patch: Record<string, un
 export async function editarEncabezadoDetalle(id: string, input: { titulo?: string | null; dirigidoA?: string | null }, actor: string): Promise<DetalleResult> {
   const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
   const d = await getDetalleBasico(id); if (!d) return { ok: false, error: 'El detalle no existe.' };
-  if (d.estado === 'facturada' || d.estado === 'anulada') return { ok: false, error: `El detalle ${d.correlativo} está ${d.estado}: su encabezado ya no se edita.` };
+  if (d.estado === 'facturada' || detalleCerrado(d.estado)) return { ok: false, error: `El detalle ${d.correlativo} está ${d.estado === 'anulada_por_factura' ? 'cerrado por la anulación de su factura' : d.estado}: su encabezado ya no se edita.` };
   void actor;
   const { data, error } = await sb.from('detalle_facturacion').update({ ...encabezadoLimpio(input), updated_at: new Date().toISOString() }).eq('id', id).select('*').maybeSingle();
   if (error) return { ok: false, error: falta028(error.message) ? 'Falta aplicar la migración 028_detalle_titulo_dirigido en esta base.' : error.message };

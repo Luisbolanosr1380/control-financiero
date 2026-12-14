@@ -123,7 +123,7 @@ interface ContenidoRpc {
   lineas: Array<{ componente_id: string; persona: string | null; puesto: string | null; solicitante: string | null; fecha_ingreso: string | null; servicio: string; estado_prueba: string | null; categoria: string | null; territorio: string | null; monto: number | string; /** 037: motivo del precio especial, solo si es de tipo cliente */ nota_precio?: string | null }>;
   respuestas: Array<{ componente_id: string; version: number; decision: string; nota: string | null; respuesta_golden: string | null }>;
 }
-interface AperturaRpc { estado: 'invalido' | 'nueva_version' | 'vigente' | 'respondido'; version?: number; expira_en?: string; huella?: string; contenido?: ContenidoRpc }
+interface AperturaRpc { estado: 'invalido' | 'nueva_version' | 'vigente' | 'respondido' | /** 044 */ 'reemplazado'; version?: number; expira_en?: string; huella?: string; contenido?: ContenidoRpc }
 
 const dim = (v: string | null | undefined) => (!v || v === 'UNICA' ? '' : v);
 const n2 = (v: number | string | null | undefined) => Math.round(Number(v ?? 0) * 100) / 100;
@@ -145,6 +145,7 @@ export async function abrirLinkPublico(token: string, meta?: MetaPeticion | null
   const { data, error } = await sb.rpc('detalle_link_abrir', { p_token_hash: th, p_ip_hash: hashIp(meta?.ip), p_dispositivo: meta ? ua.dispositivo : null, p_navegador: meta ? ua.navegador : null });
   if (error || !data) { if (error) console.error('detalle_link_abrir:', error.code ?? error.message.slice(0, 80)); return { estado: 'invalido' }; }
   const a = data as AperturaRpc;
+  if (a.estado === 'reemplazado') return { estado: 'reemplazado' };   // 044: detalle cerrado por anulación de su factura: sin contenido ni montos
   if (a.estado === 'invalido' || a.estado === 'nueva_version' || !a.contenido || !a.huella) return { estado: a.estado === 'nueva_version' ? 'nueva_version' : 'invalido' };
   const c = a.contenido;
   // la huella se recalcula desde la base: si el contenido cambió desde el envío, el link ya no vale
@@ -179,7 +180,7 @@ export type ResponderResult = { ok: true; estado: 'aprobada' | 'con_observacione
 /** Responde un link: refs → componentes desde la base, y la RPC valida todo (una transacción). Errores genéricos. */
 export async function responderLinkPublico(envio: EnvioCliente, meta: MetaPeticion): Promise<ResponderResult> {
   const apertura = await abrirLinkPublico(envio.token, meta);
-  if (apertura.estado !== 'vigente' || !apertura.mapaRefs || !apertura.huella) return { ok: false, error: apertura.estado === 'nueva_version' ? mensajePublico('LINK_NUEVA_VERSION') : apertura.estado === 'respondido' ? mensajePublico('LINK_USADO') : mensajePublico('LINK_INVALIDO') };
+  if (apertura.estado !== 'vigente' || !apertura.mapaRefs || !apertura.huella) return { ok: false, error: apertura.estado === 'nueva_version' ? mensajePublico('LINK_NUEVA_VERSION') : apertura.estado === 'reemplazado' ? mensajePublico('LINK_REEMPLAZADO') : apertura.estado === 'respondido' ? mensajePublico('LINK_USADO') : mensajePublico('LINK_INVALIDO') };
   const respuestas: Array<{ componente_id: string; decision: string; nota: string }> = [];
   for (const r of envio.respuestas) {
     const cid = apertura.mapaRefs.get(r.ref);

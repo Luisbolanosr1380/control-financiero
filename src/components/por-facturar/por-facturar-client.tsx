@@ -264,14 +264,14 @@ function DetallesLista({ detalles, aperturas, firmados, clientes }: { detalles: 
   const router = useRouter();
   const conFirmado = new Set(firmados);
   const [estado, setEstado] = useState<EstadoDetalle | 'vivos' | 'todos'>('vivos');
-  const filas = detalles.filter(d => estado === 'todos' ? true : estado === 'vivos' ? !['facturada', 'anulada'].includes(d.estado) : d.estado === estado);
+  const filas = detalles.filter(d => estado === 'todos' ? true : estado === 'vivos' ? !['facturada', 'anulada', 'anulada_por_factura'].includes(d.estado) : d.estado === estado);
   const conObs = detalles.filter(d => d.estado === 'con_observaciones').length;
   const n = (e: EstadoDetalle) => detalles.filter(d => d.estado === e).length;
   return (
     <>
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="card-pad" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
-          {([['vivos', `En curso (${n('borrador') + n('enviada') + n('con_observaciones') + n('aprobada')})`], ['borrador', `Borrador (${n('borrador')})`], ['enviada', `Enviada al cliente (${n('enviada')})`], ['con_observaciones', `Respuestas del cliente (${conObs})`], ['aprobada', `Aprobada · lista para facturar (${n('aprobada')})`], ['facturada', `Facturada (${n('facturada')})`], ['anulada', `Anulada (${n('anulada')})`], ['todos', `Todos (${detalles.length})`]] as const).map(([k, label]) => (
+          {([['vivos', `En curso (${n('borrador') + n('enviada') + n('con_observaciones') + n('aprobada')})`], ['borrador', `Borrador (${n('borrador')})`], ['enviada', `Enviada al cliente (${n('enviada')})`], ['con_observaciones', `Respuestas del cliente (${conObs})`], ['aprobada', `Aprobada · lista para facturar (${n('aprobada')})`], ['facturada', `Facturada (${n('facturada')})`], ['anulada', `Anulada (${n('anulada')})`], ['anulada_por_factura', `Anulado por factura (${n('anulada_por_factura')})`], ['todos', `Todos (${detalles.length})`]] as const).map(([k, label]) => (
             <button key={k} className={'btn ' + (estado === k ? 'btn-secondary' : 'btn-ghost')} style={{ fontSize: 12 }} onClick={() => setEstado(k)} data-filtro-detalle={k}>{label}</button>
           ))}
           <span className="cell-mute" style={{ marginLeft: 'auto' }}>Flujo: generar → enviar al cliente → aprobado → facturar</span>

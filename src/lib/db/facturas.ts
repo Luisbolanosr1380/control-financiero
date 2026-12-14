@@ -711,6 +711,14 @@ export interface AnularFacturaResult {
   error?: string;
   // F-036: cuando se bloquea por cobros activos.
   bloqueadoPorCobros?: { numCobrosActivos: number; numRecordsActivos: number; montoTotalActivo: number };
+  /**
+   * 044: lo que se liberó al anular / refacturar una factura de la Agenda (procesos de vuelta en Por facturar, detalle
+   * cerrado, aviso a la Agenda y correo). null = la factura no tenía procesos de la Agenda. undefined = no se intentó.
+   * Lo llena anularFacturaYLiberar (liberar-factura.ts, solo servidor): este módulo también lo importa el cliente.
+   */
+  liberacion?: import('@/lib/facturacion-agenda/liberacion').ResultadoLiberacion | null;
+  /** 044: la factura quedó anulada pero la liberación falló (se puede reintentar desde la factura: «Liberar procesos»). */
+  liberacionError?: string;
 }
 
 /**
@@ -784,7 +792,7 @@ export async function anularFactura(
         recordsTotal: records.length,
         fallidos: fallidos.length > 0 ? fallidos : undefined,
         error: fallidos.length > 0
-          ? `Anulación parcial: ${actualizados.length}/${records.length} líneas. Revisá Supabase.`
+          ? `Anulación parcial: ${actualizados.length}/${records.length} líneas. Revisá Supabase. Los procesos de la Agenda no se liberan hasta que todas las líneas queden anuladas.`
           : undefined,
       };
     } catch (err) {
