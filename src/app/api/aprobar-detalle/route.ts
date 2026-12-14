@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
     if (!(await dentroDelLimite(`abrir:ip:${ip}`, 30, 60))) return responder({ error: 'Demasiados intentos. Probá de nuevo en un minuto.' }, 429);
     // 031: la apertura se registra con el hash de la red y el dispositivo / navegador (derivados acá, en el servidor)
     const a = await abrirLinkPublico(token, { ip, userAgent: (req.headers.get('user-agent') ?? '').slice(0, 600) });
+    if (a.estado === 'reemplazado') return responder({ estado: 'reemplazado', error: mensajePublico('LINK_REEMPLAZADO') });   // 044
     if (a.estado === 'invalido' || a.estado === 'nueva_version') return responder({ estado: a.estado, error: a.estado === 'nueva_version' ? mensajePublico('LINK_NUEVA_VERSION') : mensajePublico('LINK_INVALIDO') });
     return responder({ estado: a.estado, detalle: a.detalle });
   }

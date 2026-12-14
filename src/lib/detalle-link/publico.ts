@@ -36,7 +36,7 @@ export interface DetallePublico {
   /** Si ya se respondió: cómo quedó. */
   resultado?: { estado: 'aprobada' | 'con_observaciones'; respondidoEn: string | null; nombre: string; cargo: string; observaciones: number } | null;
 }
-export type AperturaPublica = { estado: 'invalido' } | { estado: 'nueva_version' } | { estado: 'vigente' | 'respondido'; detalle: DetallePublico };
+export type AperturaPublica = { estado: 'invalido' } | { estado: 'nueva_version' } | /** 044: la factura del detalle se anuló o se refacturó: el detalle fue reemplazado */ { estado: 'reemplazado' } | { estado: 'vigente' | 'respondido'; detalle: DetallePublico };
 
 export interface RespuestaLineaCliente { ref: string; decision: Decision; nota: string }
 export interface FirmaCliente { nombre: string; cargo: string; correo: string; autoriza: boolean; png: string }
@@ -81,6 +81,7 @@ export function validarEnvioCliente(raw: unknown): { ok: true; envio: EnvioClien
 /** Mensaje genérico para el cliente según lo que dijo la base (nunca el error interno). */
 export function mensajePublico(codigo: string): string {
   if (/LINK_NUEVA_VERSION/.test(codigo)) return 'Hay una versión más nueva de este detalle, revisá tu correo.';
+  if (/LINK_REEMPLAZADO/.test(codigo)) return 'Este detalle fue reemplazado por uno nuevo y ya no está vigente. Te vamos a enviar el detalle actualizado.';
   if (/LINK_USADO/.test(codigo)) return 'Este detalle ya fue respondido.';
   if (/DOCUMENTO_CAMBIO/.test(codigo)) return 'El detalle cambió desde que se envió: revisá tu correo, va a llegar una versión nueva.';
   if (/NOTA_OBLIGATORIA/.test(codigo)) return 'Falta el motivo en una línea que no está aprobada.';

@@ -10,19 +10,24 @@ import { dimTexto, precioConIva, round2, totalesFel } from '@/lib/tarifario/cano
 import { montoEfectivo, tienePrecioEspecial, type ExpedienteLocal, type PruebaLocal } from './tipos';
 import { resultadoLegible } from './situacion';
 
-export type EstadoDetalle = 'borrador' | 'enviada' | 'con_observaciones' | 'aprobada' | 'facturada' | 'anulada';
+/** 044: 'anulada_por_factura' = su factura se anuló o se refacturó: el detalle quedó cerrado (no se reusa) y sus pruebas volvieron a la cola. */
+export type EstadoDetalle = 'borrador' | 'enviada' | 'con_observaciones' | 'aprobada' | 'facturada' | 'anulada' | 'anulada_por_factura';
+/** Estados finales en los que el detalle ya no reserva pruebas ni cuenta como aprobado. */
+export const detalleCerrado = (estado: EstadoDetalle | string): boolean => estado === 'anulada' || estado === 'anulada_por_factura';
 export type CanalAprobacion = 'correo' | 'link' | 'otro' | /** 032: detalle firmado en papel (escaneo o foto) subido al detalle */ 'papel';
 export const ETIQUETA_CANAL_APROBACION: Record<CanalAprobacion, string> = { correo: 'por correo', link: 'por link', otro: 'otro canal', papel: 'firmado en papel' };
 
 export const ETIQUETA_ESTADO_DETALLE: Record<EstadoDetalle, string> = {
-  borrador: 'Borrador', enviada: 'Enviada al cliente', con_observaciones: 'Con observaciones del cliente', aprobada: 'Aprobada por el cliente', facturada: 'Facturada', anulada: 'Anulada',
+  borrador: 'Borrador', enviada: 'Enviada al cliente', con_observaciones: 'Con observaciones del cliente', aprobada: 'Aprobada por el cliente', facturada: 'Facturada', anulada: 'Anulada', anulada_por_factura: 'Anulado por factura',
 };
 export const BADGE_ESTADO_DETALLE: Record<EstadoDetalle, string> = {
-  borrador: 'badge-mute', enviada: 'badge-warn', con_observaciones: 'badge-wine', aprobada: 'badge-olive', facturada: 'badge-outline', anulada: 'badge-wine',
+  borrador: 'badge-mute', enviada: 'badge-warn', con_observaciones: 'badge-wine', aprobada: 'badge-olive', facturada: 'badge-outline', anulada: 'badge-wine', anulada_por_factura: 'badge-wine',
 };
 
 const TRANSICIONES: Record<EstadoDetalle, EstadoDetalle[]> = {
-  borrador: ['enviada', 'anulada'], enviada: ['aprobada', 'con_observaciones', 'anulada'], con_observaciones: ['enviada', 'aprobada' /* 032: el papel firmado manda */, 'anulada'], aprobada: ['facturada', 'anulada'], facturada: [], anulada: [],
+  borrador: ['enviada', 'anulada'], enviada: ['aprobada', 'con_observaciones', 'anulada'], con_observaciones: ['enviada', 'aprobada' /* 032: el papel firmado manda */, 'anulada'], aprobada: ['facturada', 'anulada'],
+  // 044: facturada → anulada_por_factura solo lo hace la RPC de liberación (al anular / refacturar la factura), nunca la pantalla
+  facturada: [], anulada: [], anulada_por_factura: [],
 };
 export const transicionValida = (de: EstadoDetalle, a: EstadoDetalle): boolean => TRANSICIONES[de]?.includes(a) ?? false;
 
@@ -34,6 +39,8 @@ export interface DetalleFacturacion {
   aprobadaEn: string | null; aprobadoPor: string; aprobadoCanal: CanalAprobacion | null;
   facturaId: string | null; facturaAppId: string | null; noFactura: string | null; facturadoEn: string | null;
   anuladaEn: string | null; anuladaPor: string; motivoAnulacion: string;
+  /** 044: número de la factura cuya anulación / refacturación cerró el detalle (estado anulada_por_factura). */
+  anuladaPorFactura?: string | null;
   notas: string; updatedAt: string | null;
   /** 028: título del corte (qué incluye) y a quién va dirigido del lado del cliente; opcionales. */
   titulo: string; dirigidoA: string;

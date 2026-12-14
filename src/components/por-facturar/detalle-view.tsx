@@ -29,7 +29,7 @@ import { Q } from '@/lib/utils';
 import { formatearFechaCompacta, formatearFechaConHora } from '@/lib/utils/fechas';
 import { ETIQUETA_DISPOSITIVO, ETIQUETA_MARCA_RED, marcaRed, resumenAperturas, textoAperturas, type AperturaLink } from '@/lib/detalle-link/aperturas';
 import { anularDetalleAction, editarEncabezadoDetalleAction, enviarDetalleAction, facturarDetalleAction, marcarAprobadaAction, marcarEnviadaAction, quitarLineaDetalleAction, reresolverPreciosAction, responderNotaDetalleAction, revocarLinkDetalleAction } from '@/app/(app)/por-facturar/actions';
-import { BADGE_DECISION_DETALLE, BADGE_ESTADO_DETALLE, ETIQUETA_CANAL_APROBACION, ETIQUETA_DECISION_DETALLE, ETIQUETA_ESTADO_DETALLE, primerDiaMesSiguiente, type CanalAprobacion, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
+import { detalleCerrado, BADGE_DECISION_DETALLE, BADGE_ESTADO_DETALLE, ETIQUETA_CANAL_APROBACION, ETIQUETA_DECISION_DETALLE, ETIQUETA_ESTADO_DETALLE, primerDiaMesSiguiente, type CanalAprobacion, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
 import { huellaCorta } from '@/lib/detalle-link/publico';
 import { confirmarSubidaFirmadoAction, prepararSubidaFirmadoAction, quitarArchivoFirmadoAction } from '@/app/(app)/por-facturar/actions';
 import { ACEPTA_INPUT, ETIQUETA_MIME, MAX_ARCHIVOS_FIRMADO, MAX_BYTES_ARCHIVO, esImagen, formatearBytes, puedeAprobarEnPapelEn, puedeSubirFirmadoEn, tipoRealDe, validarArchivosDeclarados, type MimeFirmado } from '@/lib/detalle-archivo/puro';
@@ -87,7 +87,10 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
   const [editandoEnc, setEditandoEnc] = useState(false);
   const [titulo, setTitulo] = useState(d.titulo);
   const [dirigidoA, setDirigidoA] = useState(d.dirigidoA);
-  const encEditable = puede && d.estado !== 'facturada' && d.estado !== 'anulada';
+  // 044: cerrado por la anulación / refacturación de su factura: solo lectura, sin montos vigentes
+  const cerradoPorFactura = d.estado === 'anulada_por_factura';
+  const facturaAnulada = d.anuladaPorFactura ?? d.noFactura ?? '';
+  const encEditable = puede && d.estado !== 'facturada' && !detalleCerrado(d.estado);
 
   const correr = async (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, exito: string) => {
     setBusy(true);
@@ -101,11 +104,12 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
         <div>
           <div style={{ fontSize: 12, marginBottom: 4 }}><Link href="/por-facturar" style={{ color: 'var(--ink-3)', textDecoration: 'none' }}>← Por facturar</Link> · <Link href={`/por-facturar/${encodeURIComponent('n-' + d.nit)}`} style={{ color: 'var(--ink-3)', textDecoration: 'none' }}>{datos.clienteNombre}</Link></div>
           <h1 className="page-title">Detalle de servicios · {d.correlativo}</h1>
-          <div className="page-subtitle">Pre-liquidación para <strong>{datos.clienteNombre}</strong> · <span className="num">NIT {d.nit}</span> · generado {formatearFechaConHora(d.createdAt)} por {d.creadoPor || '—'} · <span className={'badge ' + BADGE_ESTADO_DETALLE[d.estado]} style={{ fontSize: 10 }} data-estado={d.estado}>{ETIQUETA_ESTADO_DETALLE[d.estado]}</span></div>
+          <div className="page-subtitle">Pre-liquidación para <strong>{datos.clienteNombre}</strong> · <span className="num">NIT {d.nit}</span> · generado {formatearFechaConHora(d.createdAt)} por {d.creadoPor || '—'} · <span className={'badge ' + BADGE_ESTADO_DETALLE[d.estado]} style={{ fontSize: 10 }} data-estado={d.estado}>{cerradoPorFactura && facturaAnulada ? `Anulado por factura ${facturaAnulada}` : ETIQUETA_ESTADO_DETALLE[d.estado]}</span></div>
         </div>
         <div className="page-actions">
           <a className="btn btn-secondary" href={`/imprimir/detalle/${d.id}`} target="_blank" rel="noopener" data-accion="imprimir"><I.Print size={13} /> Imprimir / PDF</a>
           {d.estado === 'facturada' && d.facturaAppId && <Link href={`/facturacion/${d.facturaAppId}`} className="btn btn-secondary"><I.Receipt size={13} /> Ver factura {d.noFactura}</Link>}
+          {cerradoPorFactura && d.facturaAppId && <Link href={`/facturacion/${d.facturaAppId}`} className="btn btn-secondary" data-accion="ver-factura-anulada"><I.Receipt size={13} /> Ver factura anulada {facturaAnulada}</Link>}
         </div>
       </div>
 
@@ -158,7 +162,8 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
                 {puede && puedeSubirFirmadoEn(d.estado) && !anulando && <button type="button" className="btn btn-secondary" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => setSubiendoFirmado({ reemplazaId: null })} disabled={busy || archivosVigentes.length >= MAX_ARCHIVOS_FIRMADO} title={archivosVigentes.length >= MAX_ARCHIVOS_FIRMADO ? `Ya hay ${MAX_ARCHIVOS_FIRMADO} archivos` : 'PDF, JPG, PNG o HEIC del detalle firmado (hasta 5 archivos de 15 MB)'} data-accion="subir-firmado"><I.Paperclip size={12} /> {firmadoPapel ? 'Subir otra hoja' : 'Subir detalle firmado'}</button>}
               </div>
             ) : null} />
-          <Paso hecho={d.estado === 'facturada'} n={4} titulo="Facturado (SAT)" sub={d.facturadoEn ? `${formatearFechaConHora(d.facturadoEn)} · ${d.noFactura}` : 'solo con el detalle aprobado'} />
+          <Paso hecho={d.estado === 'facturada'} n={4} titulo="Facturado (SAT)" sub={d.facturadoEn ? `${formatearFechaConHora(d.facturadoEn)} · ${d.noFactura}${cerradoPorFactura ? ' (factura anulada)' : ''}` : 'solo con el detalle aprobado'} />
+          {cerradoPorFactura && <div style={{ color: 'var(--wine)' }} data-cerrado-por-factura={facturaAnulada}><strong>Cerrado por anulación de la factura {facturaAnulada}</strong> {d.anuladaEn ? formatearFechaConHora(d.anuladaEn) : ''} · {d.anuladaPor}{d.motivoAnulacion ? ` · ${d.motivoAnulacion}` : ''}</div>}
           {d.estado === 'anulada' && <div style={{ color: 'var(--wine)' }}><strong>Anulado</strong> {d.anuladaEn ? formatearFechaConHora(d.anuladaEn) : ''} · {d.anuladaPor}{d.motivoAnulacion ? ` · ${d.motivoAnulacion}` : ''} · los expedientes volvieron a la cola</div>}
         </div>
       </div>
@@ -237,7 +242,7 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
         </div>
       )}
 
-      {puede && d.estado !== 'facturada' && d.estado !== 'anulada' && (
+      {puede && d.estado !== 'facturada' && !detalleCerrado(d.estado) && (
         <div className="card" role="region" aria-label="Acciones del detalle" style={{ marginBottom: 14, borderColor: 'var(--olive)' }}>
           <div className="card-pad" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
             {(d.estado === 'borrador' || d.estado === 'enviada' || conObs) && !anulando && !aprobando && <button className="btn btn-primary" onClick={() => setEnviando(true)} disabled={busy || doc.incluidas.length === 0} data-accion="enviar-cliente" title={linkConfigurado ? (correoConfigurado ? 'Genera el link de aprobación y manda el correo' : 'Correo no configurado: genera el link y lo copiás') : 'Falta DETALLE_LINK_SECRET en este deploy'}><I.Send size={13} /> {conObs ? 'Enviar versión corregida' : d.estado === 'enviada' ? 'Reenviar al cliente' : 'Enviar al cliente'}</button>}
@@ -263,6 +268,39 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
         </div>
       )}
 
+      {cerradoPorFactura && (
+        <div className="card" role="status" style={{ marginBottom: 14, borderColor: 'var(--wine)' }} data-detalle-cerrado={facturaAnulada}>
+          <div className="card-pad" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, lineHeight: 1.55 }}>
+            <div style={{ flex: 1, minWidth: 280 }}>
+              <strong>Este detalle quedó cerrado: la factura {facturaAnulada} se anuló o se refacturó.</strong> Ya no es un cobro vigente y no se reusa. Sus procesos volvieron a Por facturar: se arma un detalle <strong>nuevo</strong>, lo aprueba el cliente y se factura otra vez.
+              {d.aprobadoPor ? <div className="cell-mute">Lo había aprobado {d.aprobadoPor}{d.aprobadaEn ? ` el ${formatearFechaConHora(d.aprobadaEn)}` : ''}.{d.enviadaEn || datos.envios.length || datos.links.length ? ' Ya se le había enviado al cliente: avisale que se reemplaza.' : ''}</div> : null}
+            </div>
+            <Link href={`/por-facturar/${encodeURIComponent('n-' + d.nit)}`} className="btn btn-primary" data-accion="ir-por-facturar"><I.Receipt size={13} /> Ir a Por facturar de {datos.clienteNombre}</Link>
+          </div>
+        </div>
+      )}
+      {cerradoPorFactura && (
+        <div className="card" style={{ marginBottom: 14 }} data-historico={(datos.historico ?? []).length}>
+          <div className="card-head"><div className="card-title">Lo que cubría este detalle</div><div className="card-actions"><span className="cell-mute" style={{ fontSize: 11 }}>histórico de la factura {facturaAnulada} · no son montos vigentes</span></div></div>
+          <div className="table-scroll">
+          <table className="table" data-lista="detalle-historico">
+            <thead><tr><th>Persona</th><th>Expediente</th><th>Prueba · resultado</th><th>Categoría</th><th>Territorio</th><th className="num">Sin IVA (histórico)</th></tr></thead>
+            <tbody>
+              {(datos.historico ?? []).map(h => (
+                <tr key={h.id} style={{ color: 'var(--ink-3)' }}>
+                  <td>{h.persona || '—'}</td><td className="num cell-mute" style={{ fontSize: 11 }}>{h.idExterno}</td><td>{h.resultado || '—'}</td>
+                  <td>{h.categoria === 'UNICA' ? '—' : h.categoria || '—'}</td><td>{h.territorio === 'UNICA' ? '—' : h.territorio || '—'}</td>
+                  <td className="num"><s>{Q(h.monto)}</s></td>
+                </tr>
+              ))}
+              {(datos.historico ?? []).length === 0 && <tr><td colSpan={6} className="cell-mute">Sin renglones guardados de esa factura.</td></tr>}
+              <tr style={{ background: 'var(--bg-2)' }}><td colSpan={5} className="num" style={{ textAlign: 'right', color: 'var(--ink-3)' }}>Total del detalle al facturarse (IVA incluido) · anulado</td><td className="num cell-mute"><s>{Q(d.total)}</s></td></tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      )}
+      {!cerradoPorFactura && <>
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: 14 }}>
         <div className="kpi" data-kpi="procesos"><div className="kpi-label">Pruebas incluidas</div><div className="kpi-value">{doc.incluidas.length}</div><div className="kpi-delta"><span className="vs">{doc.faltantes.length ? `${doc.faltantes.length} no incluido(s)` : 'todos con precio'}</span></div></div>
         <div className="kpi" data-kpi="subtotal"><div className="kpi-label">Base sin IVA</div><div className="kpi-value">{Q(doc.subtotal)}</div><div className="kpi-delta"><span className="vs">total ÷ 1.12 (regla FEL)</span></div></div>
@@ -317,6 +355,7 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
         </table>
         </div>
       </div>
+      </>}
       {d.notas && <div className="card" style={{ marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}><strong>Notas:</strong> {d.notas}</div></div>}
       {/* 040: dato INTERNO (quién trajo el negocio). No va al PDF ni al link público. */}
       {datos.generadoPor ? <div className="card" style={{ marginBottom: 14 }} data-observaciones-internas={datos.generadoPor}><div className="card-pad" style={{ fontSize: 13 }}><span className="cell-mute">Observaciones internas:</span> <strong>{datos.generadoPor}</strong> <span className="cell-mute">· intermediario; no sale al cliente ni en el PDF ni en el link</span></div></div> : null}

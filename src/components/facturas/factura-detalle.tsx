@@ -157,7 +157,7 @@ export function FacturaDetalle({ factura: inv, clienteNombre, bancos, saldoPendi
             <HelpButton tag="emitir-nc" />
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <AnularFacturaButton noFactura={inv.noFactura} status={inv.status} />
+            <AnularFacturaButton noFactura={inv.noFactura} status={inv.status} liberacion={procesosAgenda?.ligado} />
             <HelpButton tag="anular-factura" />
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -262,7 +262,7 @@ export function FacturaDetalle({ factura: inv, clienteNombre, bancos, saldoPendi
       </div>
 
       {/* FACTURACIÓN AGENDA: qué procesos de la Agenda cubre esta factura. */}
-      {procesosAgenda && <ProcesosAgendaSection noFactura={inv.noFactura} procesos={procesosAgenda} nombresCC={nombresCC} />}
+      {procesosAgenda && <ProcesosAgendaSection noFactura={inv.noFactura} procesos={procesosAgenda} nombresCC={nombresCC} facturaInactiva={inv.estadoBruto === 'anulado' || inv.estadoBruto === 'refacturado'} />}
 
       {/* F-035: Historial de cobros agrupados por evento (Cobro_Grupo_ID). */}
       {cobros.length > 0 && (

@@ -30,6 +30,7 @@ import { servicioPorEstado } from '@/lib/facturacion-agenda/situacion';
 import { parseProduccion, type ProduccionMensual } from '@/lib/facturacion-agenda/produccion';
 import { facturasCobradas } from '@/lib/facturacion-agenda/estado-factura';
 import type { CambioAviso } from '@/lib/facturacion-agenda/aviso';
+import { AVISO_AGENDA_VACIO, contarLiberacion, type AvisoAgendaLiberacion, type LiberacionEstado } from '@/lib/facturacion-agenda/liberacion';
 import { getTarifario } from './tarifario';
 import { getClientes } from './clientes';
 import { aplicarPaquetes, listarPaquetes } from './paquetes';
@@ -58,6 +59,7 @@ interface ExpRow {
   detalle_id?: string | null;
   /** 024 */ estado_poligrafo?: string | null; estado_socio?: string | null; pruebas_firma?: string | null;
   /** 025 */ fecha_resultado_poligrafo?: string | null; fecha_resultado_socio?: string | null;
+  /** 044 */ liberado_de?: string | null; liberado_en?: string | null; liberado_por?: string | null; liberacion_estado?: LiberacionEstado | null; liberacion_detalle?: string | null;
   raw: unknown; updated_at: string | null;
 }
 
@@ -97,6 +99,8 @@ export const rowToLocal = (r: ExpRow): ExpedienteLocal => ({
   detalleId: r.detalle_id ?? null,
   estadoPoligrafo: r.estado_poligrafo ?? null, estadoSocio: r.estado_socio ?? null, pruebas: [],
   fechaResultadoPoligrafo: r.fecha_resultado_poligrafo ?? null, fechaResultadoSocio: r.fecha_resultado_socio ?? null,
+  // 044: de qué factura anulada / refacturada se liberó y cómo va el aviso a la Agenda (una base sin la 044 no trae las columnas)
+  liberadoDe: r.liberado_de ?? null, liberadoEn: r.liberado_en ?? null, liberadoPor: r.liberado_por ?? null, liberacionEstado: r.liberacion_estado ?? null, liberacionDetalle: r.liberacion_detalle ?? null,
   updatedAt: r.updated_at,
 });
 
@@ -575,7 +579,7 @@ export async function reresolverPrecios(): Promise<ReresolverResult> {
   try { return { ok: true, reclasificados: await reclasificar() }; }
   catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
 }
-const DETALLES_VACIOS = (): VistaPorFacturar['detalles'] => ({ borrador: { n: 0, total: 0 }, enviada: { n: 0, total: 0 }, con_observaciones: { n: 0, total: 0 }, aprobada: { n: 0, total: 0 }, facturada: { n: 0, total: 0 }, anulada: { n: 0, total: 0 } });
+const DETALLES_VACIOS = (): VistaPorFacturar['detalles'] => ({ borrador: { n: 0, total: 0 }, enviada: { n: 0, total: 0 }, con_observaciones: { n: 0, total: 0 }, aprobada: { n: 0, total: 0 }, facturada: { n: 0, total: 0 }, anulada: { n: 0, total: 0 }, anulada_por_factura: { n: 0, total: 0 } });
 
 export interface VistaPorFacturar {
   /** Solo clientes con expedientes en cola resueltos o sin tarifa (nunca el universo). */
@@ -592,7 +596,7 @@ export interface VistaPorFacturar {
   /** Clientes activos de financiero (id de app, nombre, NIT) para el selector de "Mapear todas a un cliente". */
   clientes: ClienteSlim[];
   /** 019: detalles de facturación por estado (tablero "pendientes de aprobación"). */
-  detalles: Record<'borrador' | 'enviada' | 'con_observaciones' | 'aprobada' | 'facturada' | 'anulada', { n: number; total: number }>;
+  detalles: Record<'borrador' | 'enviada' | 'con_observaciones' | 'aprobada' | 'facturada' | 'anulada' | /** 044 */ 'anulada_por_factura', { n: number; total: number }>;
   /** true si los agregados vinieron de la RPC de la 017 (SQL); false = fallback con consultas livianas. */
   agregadoEnSql: boolean;
   /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …»). [] sin la 040. */
@@ -1209,6 +1213,115 @@ export async function notificarCobroAgenda(noFactura: string, actor: string, opt
   }
 }
 
+// ── 044 · Liberación: avisarle a la Agenda que el cobro volvió a PENDIENTE ───
+
+interface LibRow { id_externo: string; raw: unknown; actualizado_en_externo: string | null; status_cobro_externo: string | null; estatus_pago_externo: string | null; numero_factura_externo: string | null; liberacion_estado: LiberacionEstado | null; factura_id: string | null }
+const COLS_LIB = 'id_externo, raw, actualizado_en_externo, status_cobro_externo, estatus_pago_externo, numero_factura_externo, liberacion_estado, factura_id';
+const mayus = (v: string | null | undefined): string => String(v ?? '').trim().toUpperCase();
+const cobroPendienteEspejo = (r: Pick<LibRow, 'status_cobro_externo' | 'estatus_pago_externo'>): boolean => ['', 'PENDIENTE', 'SIN_STATUS'].includes(mayus(r.status_cobro_externo)) && mayus(r.estatus_pago_externo) !== 'PAGADO';
+
+/**
+ * 044: la factura se anuló o se refacturó y sus expedientes ya se liberaron en financiero (RPC
+ * facturacion_agenda_liberar_factura). Acá se le avisa a la Agenda: cada expediente vuelve a `statusCobro: 'PENDIENTE'`
+ * sin `numeroFactura`, con POST /lote y `siActualizadoEn` (idempotente, igual que el write-back).
+ *  - 409 → 'conflicto' y se vuelve a leer (como postearFactura). No se reintenta solo.
+ *  - Sin llave o con FACTURAR_WRITEBACK apagado → 'omitido': la liberación local queda hecha y la pantalla avisa
+ *    «actualizá el cobro en la Agenda».
+ *  - Si la Agenda sigue diciendo FACTURADO, el próximo sync vuelve a sacar el expediente de la cola: por eso el resultado
+ *    cuenta cuántos quedaron sin confirmar.
+ * `releerAntes` (reintento): lee primero cada expediente; lo que la Agenda ya tenga pendiente se da por confirmado.
+ * Nunca lanza.
+ */
+export async function avisarLiberacionAgenda(noFactura: string, actor: string, opts: { api?: AgendaApi | null; releerAntes?: boolean } = {}): Promise<AvisoAgendaLiberacion> {
+  const sb = supabase(); if (!sb) return { ...AVISO_AGENDA_VACIO, detalle: 'Supabase no está configurado.' };
+  const leer = () => paginar<LibRow>(() => sb.from('facturacion_expediente').select(COLS_LIB).eq('fuente', FUENTE).eq('liberado_de', noFactura).order('id_externo'), 'liberación');
+  const marcar = async (ids: string[], estado: LiberacionEstado, detalle: string, extra: Record<string, unknown> = {}) => {
+    if (!ids.length) return; const ahora = new Date().toISOString();
+    const { error } = await sb.from('facturacion_expediente').update({ liberacion_estado: estado, liberacion_detalle: detalle.slice(0, 500), liberacion_en: ahora, updated_at: ahora, ...extra }).eq('fuente', FUENTE).eq('liberado_de', noFactura).in('id_externo', ids);
+    if (error) console.error('avisarLiberacionAgenda:', error.message);
+  };
+  const fin = async (detalle: string): Promise<AvisoAgendaLiberacion> => ({ ...contarLiberacion((await leer()).map(r => r.liberacion_estado)), detalle });
+  const porAvisar = (rows: LibRow[]) => rows.filter(r => r.liberacion_estado && ['pendiente', 'conflicto', 'error', 'omitido'].includes(r.liberacion_estado));
+  try {
+    let rows = porAvisar(await leer());
+    if (!rows.length) return fin('No hay expedientes por avisarle a la Agenda.');
+    // Ya se volvió a facturar: la factura nueva es la que le escribe a la Agenda; este aviso ya no aplica.
+    const refacturados = rows.filter(r => r.factura_id);
+    await marcar(refacturados.map(r => r.id_externo), 'no_requiere', 'Ya se volvió a facturar: la factura nueva es la que se escribe en la Agenda.');
+    rows = rows.filter(r => !r.factura_id);
+    if (!rows.length) return fin('Los expedientes ya se volvieron a facturar.');
+    const cfg = configAgenda();
+    const api = opts.api === undefined ? (cfg.writeback && cfg.apiKey ? apiAgenda({ actor }) : null) : opts.api;
+    if (!api) {
+      await marcar(rows.map(r => r.id_externo), 'omitido', cfg.apiKey ? 'FACTURAR_WRITEBACK está apagado: no se le avisó a la Agenda. Actualizá el cobro en la Agenda.' : 'Este deploy no tiene llave de la Agenda: no se le avisó. Actualizá el cobro en la Agenda.');
+      return fin('No se le avisó a la Agenda (sin llave o write-back apagado): actualizá el cobro en la Agenda.');
+    }
+    if (opts.releerAntes) {
+      const leidos = await releer(rows.map(r => r.id_externo), api);
+      await marcar(rows.filter(r => leidos.get(r.id_externo) === 'no_existe').map(r => r.id_externo), 'error', '404 · el expediente ya no existe en la Agenda', { eliminado: true });
+      rows = porAvisar(await leer()).filter(r => !r.factura_id && leidos.get(r.id_externo) !== 'no_existe');
+      // confirmado solo si la Agenda dice PENDIENTE y ya no trae número (un PENDIENTE con el número puesto se vuelve a enviar)
+      const yaLimpio = (r: LibRow) => cobroPendienteEspejo(r) && !String(r.numero_factura_externo ?? '').trim();
+      await marcar(rows.filter(yaLimpio).map(r => r.id_externo), 'confirmado', 'PENDIENTE y sin número en la Agenda (verificado al volver a leer).');
+      rows = rows.filter(r => !yaLimpio(r));
+      // facturado en la Agenda con OTRO número (alguien lo cambió allá): no se pisa
+      const otro = rows.filter(r => { const n = String(r.numero_factura_externo ?? '').trim(); return n !== '' && !n.toUpperCase().includes(noFactura.toUpperCase()); });
+      for (const r of otro) await marcar([r.id_externo], 'conflicto', `La Agenda lo tiene con otro número de factura: ${String(r.numero_factura_externo).trim()}. Resolvé a mano.`);
+      rows = rows.filter(r => !otro.includes(r));
+      if (!rows.length) return fin('Se volvieron a leer los expedientes: no quedó nada por enviar.');
+    }
+    const ids = rows.map(r => r.id_externo);
+    // El PAGADO que empujó financiero al cobrar la factura también se devuelve (la RPC dejó 'NO PAGADO' en el espejo).
+    const pagoNuestro = (r: LibRow) => mayus(r.estatus_pago_externo) === 'NO PAGADO' || (mayus(r.status_cobro_externo) === 'PAGADO' && mayus(r.estatus_pago_externo) === 'PAGADO');
+    const items = rows.map(r => { const si = crudoDe(r.raw) ?? r.actualizado_en_externo ?? undefined; return { id: r.id_externo, statusCobro: 'PENDIENTE', numeroFactura: null, fechaFactura: null, ...(pagoNuestro(r) ? { estatusPago: 'NO PAGADO' } : {}), ...(si ? { siActualizadoEn: si } : {}) }; });
+    try {
+      const r = await api.lote(items);
+      // Un 200 de /lote NO confirma nada (no está probado que la Agenda borre el número con `numeroFactura: null`):
+      // se vuelve a LEER cada expediente y solo queda «confirmado» si la Agenda dice PENDIENTE y ya no trae número.
+      let confirmados = 0, sinBorrar = 0, sinVerificar = 0;
+      for (const row of rows) {
+        let d: ExpedienteAgenda | null = null;
+        try { d = await api.leerExpediente(row.id_externo); }
+        catch (err) {
+          if (err instanceof AgendaApiError && err.status === 404) { await marcar([row.id_externo], 'error', '404 · el expediente ya no existe en la Agenda', { eliminado: true }); sinVerificar++; continue; }
+          await marcar([row.id_externo], 'pendiente', `La Agenda aceptó el aviso (${r.status}) pero no se pudo volver a leer el expediente para verificarlo: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}. Reintentá el aviso.`);
+          sinVerificar++; continue;
+        }
+        if (!d?.id) { await marcar([row.id_externo], 'pendiente', `La Agenda aceptó el aviso (${r.status}) pero la relectura vino vacía: sin verificar. Reintentá el aviso.`); sinVerificar++; continue; }
+        const cobro = d.cobro ?? null;
+        const espejo = { status_cobro_externo: cobro?.statusCobro ?? null, estatus_pago_externo: cobro?.estatusPago ?? null, numero_factura_externo: cobro?.numeroFactura ?? null, fecha_factura_externo: cobro?.fechaFactura ?? null, actualizado_en_externo: d.actualizadoEn ?? null, raw: d };
+        const numero = String(cobro?.numeroFactura ?? '').trim();
+        if (numero) { await marcar([row.id_externo], 'error', `la Agenda no borró el número de factura (sigue «${numero}» después del aviso). Quitalo a mano en la Agenda.`, espejo); sinBorrar++; }
+        else if (!cobroPendienteEspejo(espejo)) { await marcar([row.id_externo], 'error', `la Agenda no dejó el cobro en PENDIENTE (dice «${mayus(espejo.status_cobro_externo) || 'sin status'}${espejo.estatus_pago_externo ? ' / ' + espejo.estatus_pago_externo : ''}» después del aviso). Corregilo a mano en la Agenda.`, espejo); sinBorrar++; }
+        else { await marcar([row.id_externo], 'confirmado', `PENDIENTE y sin número en la Agenda (verificado al volver a leer)`, espejo); confirmados++; }
+      }
+      return fin(sinBorrar ? `La Agenda respondió ${r.status} pero ${sinBorrar} expediente(s) NO quedaron en PENDIENTE sin número: la Agenda no borró el número de factura. Corregilos a mano en la Agenda.`
+        : sinVerificar ? `${confirmados} expediente(s) verificados en PENDIENTE; ${sinVerificar} sin verificar: reintentá el aviso.`
+        : `${confirmados} expediente(s) volvieron a PENDIENTE en la Agenda (verificado al volver a leer).`);
+    } catch (e) {
+      if (!(e instanceof AgendaApiError)) { await marcar(ids, 'error', e instanceof Error ? e.message : String(e)); return fin('No se pudo avisar a la Agenda.'); }
+      const det = resumirCuerpo(e.body);
+      if (e.status === 409) {
+        await marcar(ids, 'conflicto', `409 · ${det}`);
+        await releer(ids, api).catch(() => null);
+        return fin('La Agenda rechazó el aviso porque algún expediente cambió desde que se leyó (409). Se volvieron a leer: reintentá el aviso. No se reintenta solo.');
+      }
+      if (e.status === 404) {
+        const texto = JSON.stringify(e.body ?? '');
+        const faltan = ids.filter(id => texto.includes(id));
+        await marcar(faltan, 'error', '404 · el expediente ya no existe en la Agenda', { eliminado: true });
+        await marcar(ids.filter(id => !faltan.includes(id)), 'pendiente', `404 en otro expediente del mismo aviso · ${det}`);
+        return fin('La Agenda ya no tiene alguno de los expedientes (404). Los demás quedan pendientes: reintentá el aviso.');
+      }
+      const rechazo = e.status === 400 || e.status === 401;
+      await marcar(ids, rechazo ? 'error' : 'pendiente', `${e.status || 'red'} · ${det}`);
+      return fin(rechazo ? `La Agenda rechazó el aviso (${e.status}): ${det}` : `La Agenda no respondió (${e.status || 'red'}): los procesos ya se liberaron en financiero; reintentá el aviso más tarde.`);
+    }
+  } catch (e) {
+    return { ...AVISO_AGENDA_VACIO, detalle: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 // ── Detalle de factura ──────────────────────────────────────────────────────
 
 /** 040: «Generado por: Cibus» para un grupo de expedientes (los intermediarios de sus empresas). Dato interno: nunca va al PDF ni al link. */
@@ -1217,9 +1330,14 @@ export async function generadoPorDe(exps: readonly Pick<ExpedienteLocal, 'empres
   return textoGeneradoPor([...new Set(exps.map(e => via.get(e.empresaIdExterno)).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, 'es')));
 }
 
-interface DetRow { id: string; no_factura: string; id_externo: string; tipo_prueba: string | null; categoria: string | null; territorio: string | null; monto: number | string; centro_costo_id: string | null; persona: string | null; componente_id?: string | null; resultado?: string | null }
+interface DetRow { id: string; no_factura: string; id_externo: string; tipo_prueba: string | null; categoria: string | null; territorio: string | null; monto: number | string; centro_costo_id: string | null; persona: string | null; componente_id?: string | null; resultado?: string | null; /** 044 */ liberado_en?: string | null; liberado_por?: string | null; componente_id_liberado?: string | null }
 
-export interface ProcesosDeFactura { detalle: DetalleFacturaExpediente[]; expedientes: ExpedienteLocal[]; subtotal: number; writeback: { confirmados: number; pendientes: number; conflictos: number; errores: number; omitidos: number; /** 024: expedientes con otra prueba por cobrar */ parciales: number }; /** 019: el detalle de facturación (pre-liquidación) del que salió, para "Imprimir detalle". */ detalleFacturacion: { id: string; correlativo: string; aprobadoPor: string; aprobadaEn: string | null } | null; /** 040: observación INTERNA «Generado por: Cibus» (intermediarios de los expedientes). No sale al cliente. '' si no hay. */ generadoPor?: string }
+export interface ProcesosDeFactura { detalle: DetalleFacturaExpediente[]; expedientes: ExpedienteLocal[]; subtotal: number; writeback: { confirmados: number; pendientes: number; conflictos: number; errores: number; omitidos: number; /** 024: expedientes con otra prueba por cobrar */ parciales: number }; /** 019: el detalle de facturación (pre-liquidación) del que salió, para "Imprimir detalle". */ detalleFacturacion: { id: string; correlativo: string; aprobadoPor: string; aprobadaEn: string | null; /** 044 */ estado?: string } | null; /** 040: observación INTERNA «Generado por: Cibus» (intermediarios de los expedientes). No sale al cliente. '' si no hay. */ generadoPor?: string
+  /** 044: la factura se anuló / refacturó y sus procesos se liberaron (volvieron a Por facturar): cuándo, quién y cómo quedó el aviso a la Agenda. null = no se ha liberado. */
+  liberacion?: { en: string; por: string; agenda: AvisoAgendaLiberacion } | null;
+  /** 044: lo que todavía está ligado a esta factura (lo que se liberaría al anularla o refacturarla). */
+  ligado?: { procesos: number; pruebas: number; detalles: number };
+}
 
 /** Qué procesos de la Agenda cubre una factura de financiero (vacío si no viene de la Agenda o falta la 016). */
 export async function procesosDeFactura(noFactura: string): Promise<ProcesosDeFactura | null> {
@@ -1231,13 +1349,19 @@ export async function procesosDeFactura(noFactura: string): Promise<ProcesosDeFa
     const exps = await listarExpedientesLocal({ idsExternos: [...new Set(rows.map(r => r.id_externo))] });
     const centros = await fetchAll<{ id: string; nombre: string | null }>('centros_costo', { select: 'id, nombre' });
     const nombreCC = new Map(centros.map(c => [c.id, (c.nombre ?? '').trim()]));
-    const detalle = rows.map(r => ({ id: r.id, noFactura: r.no_factura, idExterno: r.id_externo, tipoPrueba: r.tipo_prueba ?? '', categoria: r.categoria ?? '', territorio: r.territorio ?? '', monto: Number(r.monto), centroCostoId: r.centro_costo_id, centroNombre: (r.centro_costo_id && nombreCC.get(r.centro_costo_id)) || '', persona: r.persona ?? '', componenteId: r.componente_id ?? null, resultado: r.resultado ?? '' }));
+    const detalle = rows.map(r => ({ id: r.id, noFactura: r.no_factura, idExterno: r.id_externo, tipoPrueba: r.tipo_prueba ?? '', categoria: r.categoria ?? '', territorio: r.territorio ?? '', monto: Number(r.monto), centroCostoId: r.centro_costo_id, centroNombre: (r.centro_costo_id && nombreCC.get(r.centro_costo_id)) || '', persona: r.persona ?? '', componenteId: r.componente_id ?? r.componente_id_liberado ?? null, resultado: r.resultado ?? '' }));
     const wb = { confirmados: 0, pendientes: 0, conflictos: 0, errores: 0, omitidos: 0, parciales: 0 };
     for (const e of exps) { if (e.writebackEstado === 'confirmado') wb.confirmados++; else if (e.writebackEstado === 'conflicto') wb.conflictos++; else if (e.writebackEstado === 'error') wb.errores++; else if (e.writebackEstado === 'omitido') wb.omitidos++; else if (e.writebackEstado === 'parcial') wb.parciales++; else wb.pendientes++; }
     let detalleFacturacion: ProcesosDeFactura['detalleFacturacion'] = null;
-    try { const { data } = await supabase()!.from('detalle_facturacion').select('id, correlativo, aprobado_por, aprobada_en').eq('no_factura', nf).maybeSingle(); const d = data as { id: string; correlativo: string; aprobado_por: string | null; aprobada_en: string | null } | null; if (d) detalleFacturacion = { id: d.id, correlativo: d.correlativo, aprobadoPor: d.aprobado_por ?? '', aprobadaEn: d.aprobada_en }; } catch { /* sin la 019 */ }
+    try { const { data } = await supabase()!.from('detalle_facturacion').select('id, correlativo, aprobado_por, aprobada_en, estado').eq('no_factura', nf).order('created_at', { ascending: false }).limit(1).maybeSingle(); const d = data as { id: string; correlativo: string; aprobado_por: string | null; aprobada_en: string | null; estado: string } | null; if (d) detalleFacturacion = { id: d.id, correlativo: d.correlativo, aprobadoPor: d.aprobado_por ?? '', aprobadaEn: d.aprobada_en, estado: d.estado }; } catch { /* sin la 019 */ }
+    // 044: liberada (renglones históricos) y lo que sigue ligado
+    const liberado = rows.find(r => r.liberado_en);
+    const deEsta = exps.filter(e => e.liberadoDe === nf);
+    const liberacion = liberado ? { en: String(liberado.liberado_en), por: liberado.liberado_por ?? '', agenda: { ...contarLiberacion(deEsta.map(e => e.liberacionEstado)), detalle: deEsta.find(e => e.liberacionEstado && e.liberacionEstado !== 'confirmado' && e.liberacionEstado !== 'no_requiere')?.liberacionDetalle ?? '' } } : null;
+    const ligadas = exps.flatMap(e => e.pruebas.filter(p => p.noFactura === nf));
+    const ligado = { procesos: new Set(ligadas.map(p => p.expedienteId)).size, pruebas: ligadas.length, detalles: new Set(ligadas.map(p => p.detalleId).filter(Boolean)).size || (ligadas.length && detalleFacturacion ? 1 : 0) };
     const generadoPor = await generadoPorDe(exps);
-    return { detalle, expedientes: exps, subtotal: Math.round(detalle.reduce((s, d) => s + d.monto, 0) * 100) / 100, writeback: wb, detalleFacturacion, generadoPor };
+    return { detalle, expedientes: exps, subtotal: Math.round(detalle.reduce((s, d) => s + d.monto, 0) * 100) / 100, writeback: wb, detalleFacturacion, generadoPor, liberacion, ligado };
   } catch { return null; }
 }
 

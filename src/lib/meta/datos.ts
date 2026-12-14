@@ -84,7 +84,7 @@ export interface CrudoMeta {
 }
 
 // ── Medidas ────────────────────────────────────────────────────────────────────────────────────
-export const DETALLE_VIVO = (estado: string): boolean => estado !== 'anulada' && estado !== 'facturada';
+export const DETALLE_VIVO = (estado: string): boolean => estado !== 'anulada' && estado !== 'facturada' && estado !== 'anulada_por_factura';   // 044: cerrado por anulación de su factura
 export const UMBRAL_CAIDA = 0.6;
 /** Meses facturados (de los últimos 12) para que un cliente cuente en el tamaño típico de «Cliente nuevo». */
 export const MESES_CLIENTE_ESTABLE = 3;

@@ -23,7 +23,7 @@ import { GestionForm } from './gestion-form';
 import { ContactoRapido } from './bandeja-client';
 import { EstadoCuentaEnviar } from './estado-cuenta-enviar';
 
-const ICONO_TIPO: Record<TipoEvento, string> = { gestion: '☎', promesa: '🤝', correo_enviado: '✉', correo_recibido: '📩', correo_copiado: '📨', factura_emitida: '🧾', cobro_recibido: '💵', detalle_enviado: '📄', detalle_aprobado: '✅', detalle_observaciones: '✏', cambio_condicion: '⚙' };
+const ICONO_TIPO: Record<TipoEvento, string> = { gestion: '☎', promesa: '🤝', correo_enviado: '✉', correo_recibido: '📩', correo_copiado: '📨', factura_emitida: '🧾', cobro_recibido: '💵', detalle_enviado: '📄', detalle_aprobado: '✅', detalle_observaciones: '✏', cambio_condicion: '⚙', factura_anulada: '🚫', factura_refacturada: '🔁' };
 
 function describirEvento(e: EventoCobranza): string {
   switch (e.tipo) {

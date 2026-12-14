@@ -27,11 +27,26 @@ export function DetalleImprimible({ datos, emisor }: { datos: DetalleCompleto; e
   const respuestas = new Map(datos.respuestas.filter(r => r.version === d.version).map(r => [r.componenteId, r] as const));
   // 032: con el papel firmado subido, el pie dice «Firmado en papel por …» y ya no va el bloque de firma en blanco
   const firmadoPapel = datos.archivos.find(a => a.vigente) ?? null;
-  const paraRevisar = !facturado && d.estado !== 'anulada' && !digital && !firmadoPapel;
+  // 044: cerrado por la anulación de su factura → no es un documento vigente (no se imprime como cobro)
+  const cerradoPorFactura = d.estado === 'anulada_por_factura';
+  const paraRevisar = !facturado && d.estado !== 'anulada' && !cerradoPorFactura && !digital && !firmadoPapel;
   const conCasillas = paraRevisar || digital;
   // 037: el precio especial sale como el precio de la línea (sin tachar la tarifa); en Observaciones, el motivo SOLO si es de tipo cliente
   const obsPrecio = observacionesPrecioEspecial(doc);
   const obsPrecioPorLinea = new Map(obsPrecio.map(o => [o.componenteId, o.motivo] as const));
+  if (cerradoPorFactura) {
+    const nf = d.anuladaPorFactura ?? d.noFactura ?? '';
+    return (
+      <main style={{ fontFamily: 'Georgia, "Times New Roman", serif', color: '#111', maxWidth: 820, margin: '0 auto', padding: '32px 28px', background: '#fff' }} data-imprimible data-estado={d.estado} data-reemplazado>
+        <div style={{ fontSize: 17, fontWeight: 600 }}>{emisor.nombre}</div>
+        <h1 style={{ fontSize: 18, margin: '18px 0 8px' }}>Detalle de servicios · {d.correlativo}</h1>
+        <p style={{ fontSize: 13, lineHeight: 1.6, border: '1.5px solid #111', padding: '12px 14px' }}>
+          <strong>Anulado por factura {nf}.</strong> La factura de este detalle se anuló o se refacturó: el detalle fue reemplazado y <strong>no es un documento vigente</strong>. Sus procesos volvieron a Por facturar y se cobran con un detalle nuevo.
+        </p>
+        <p className="no-print" style={{ fontSize: 13 }}><a href={`/por-facturar/detalle/${d.id}`} style={{ color: '#444' }}>← Volver al detalle</a></p>
+      </main>
+    );
+  }
   return (
     <main style={{ fontFamily: 'Georgia, "Times New Roman", serif', color: '#111', maxWidth: 820, margin: '0 auto', padding: '32px 28px', background: '#fff' }} data-imprimible data-estado={d.estado}>
       <style>{`
