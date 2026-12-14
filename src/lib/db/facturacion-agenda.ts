@@ -1260,8 +1260,10 @@ export async function avisarLiberacionAgenda(noFactura: string, actor: string, o
       const leidos = await releer(rows.map(r => r.id_externo), api);
       await marcar(rows.filter(r => leidos.get(r.id_externo) === 'no_existe').map(r => r.id_externo), 'error', '404 · el expediente ya no existe en la Agenda', { eliminado: true });
       rows = porAvisar(await leer()).filter(r => !r.factura_id && leidos.get(r.id_externo) !== 'no_existe');
-      await marcar(rows.filter(cobroPendienteEspejo).map(r => r.id_externo), 'confirmado', 'La Agenda ya tenía el cobro pendiente.');
-      rows = rows.filter(r => !cobroPendienteEspejo(r));
+      // confirmado solo si la Agenda dice PENDIENTE y ya no trae número (un PENDIENTE con el número puesto se vuelve a enviar)
+      const yaLimpio = (r: LibRow) => cobroPendienteEspejo(r) && !String(r.numero_factura_externo ?? '').trim();
+      await marcar(rows.filter(yaLimpio).map(r => r.id_externo), 'confirmado', 'PENDIENTE y sin número en la Agenda (verificado al volver a leer).');
+      rows = rows.filter(r => !yaLimpio(r));
       // facturado en la Agenda con OTRO número (alguien lo cambió allá): no se pisa
       const otro = rows.filter(r => { const n = String(r.numero_factura_externo ?? '').trim(); return n !== '' && !n.toUpperCase().includes(noFactura.toUpperCase()); });
       for (const r of otro) await marcar([r.id_externo], 'conflicto', `La Agenda lo tiene con otro número de factura: ${String(r.numero_factura_externo).trim()}. Resolvé a mano.`);
@@ -1274,14 +1276,28 @@ export async function avisarLiberacionAgenda(noFactura: string, actor: string, o
     const items = rows.map(r => { const si = crudoDe(r.raw) ?? r.actualizado_en_externo ?? undefined; return { id: r.id_externo, statusCobro: 'PENDIENTE', numeroFactura: null, fechaFactura: null, ...(pagoNuestro(r) ? { estatusPago: 'NO PAGADO' } : {}), ...(si ? { siActualizadoEn: si } : {}) }; });
     try {
       const r = await api.lote(items);
-      const devueltos = new Map((Array.isArray(r.body?.expedientes) ? r.body.expedientes : []).filter(d => d?.id).map(d => [d.id, d]));
+      // Un 200 de /lote NO confirma nada (no está probado que la Agenda borre el número con `numeroFactura: null`):
+      // se vuelve a LEER cada expediente y solo queda «confirmado» si la Agenda dice PENDIENTE y ya no trae número.
+      let confirmados = 0, sinBorrar = 0, sinVerificar = 0;
       for (const row of rows) {
-        const d = devueltos.get(row.id_externo); const cobro = d?.cobro ?? null;
-        await marcar([row.id_externo], 'confirmado', `PENDIENTE en Agenda (${r.status})`, d
-          ? { status_cobro_externo: cobro?.statusCobro ?? null, estatus_pago_externo: cobro?.estatusPago ?? null, numero_factura_externo: cobro?.numeroFactura ?? null, fecha_factura_externo: cobro?.fechaFactura ?? null, actualizado_en_externo: d.actualizadoEn ?? null, raw: d }
-          : { status_cobro_externo: 'PENDIENTE', numero_factura_externo: null, fecha_factura_externo: null });
+        let d: ExpedienteAgenda | null = null;
+        try { d = await api.leerExpediente(row.id_externo); }
+        catch (err) {
+          if (err instanceof AgendaApiError && err.status === 404) { await marcar([row.id_externo], 'error', '404 · el expediente ya no existe en la Agenda', { eliminado: true }); sinVerificar++; continue; }
+          await marcar([row.id_externo], 'pendiente', `La Agenda aceptó el aviso (${r.status}) pero no se pudo volver a leer el expediente para verificarlo: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}. Reintentá el aviso.`);
+          sinVerificar++; continue;
+        }
+        if (!d?.id) { await marcar([row.id_externo], 'pendiente', `La Agenda aceptó el aviso (${r.status}) pero la relectura vino vacía: sin verificar. Reintentá el aviso.`); sinVerificar++; continue; }
+        const cobro = d.cobro ?? null;
+        const espejo = { status_cobro_externo: cobro?.statusCobro ?? null, estatus_pago_externo: cobro?.estatusPago ?? null, numero_factura_externo: cobro?.numeroFactura ?? null, fecha_factura_externo: cobro?.fechaFactura ?? null, actualizado_en_externo: d.actualizadoEn ?? null, raw: d };
+        const numero = String(cobro?.numeroFactura ?? '').trim();
+        if (numero) { await marcar([row.id_externo], 'error', `la Agenda no borró el número de factura (sigue «${numero}» después del aviso). Quitalo a mano en la Agenda.`, espejo); sinBorrar++; }
+        else if (!cobroPendienteEspejo(espejo)) { await marcar([row.id_externo], 'error', `la Agenda no dejó el cobro en PENDIENTE (dice «${mayus(espejo.status_cobro_externo) || 'sin status'}${espejo.estatus_pago_externo ? ' / ' + espejo.estatus_pago_externo : ''}» después del aviso). Corregilo a mano en la Agenda.`, espejo); sinBorrar++; }
+        else { await marcar([row.id_externo], 'confirmado', `PENDIENTE y sin número en la Agenda (verificado al volver a leer)`, espejo); confirmados++; }
       }
-      return fin(`${ids.length} expediente(s) volvieron a PENDIENTE en la Agenda.`);
+      return fin(sinBorrar ? `La Agenda respondió ${r.status} pero ${sinBorrar} expediente(s) NO quedaron en PENDIENTE sin número: la Agenda no borró el número de factura. Corregilos a mano en la Agenda.`
+        : sinVerificar ? `${confirmados} expediente(s) verificados en PENDIENTE; ${sinVerificar} sin verificar: reintentá el aviso.`
+        : `${confirmados} expediente(s) volvieron a PENDIENTE en la Agenda (verificado al volver a leer).`);
     } catch (e) {
       if (!(e instanceof AgendaApiError)) { await marcar(ids, 'error', e instanceof Error ? e.message : String(e)); return fin('No se pudo avisar a la Agenda.'); }
       const det = resumirCuerpo(e.body);

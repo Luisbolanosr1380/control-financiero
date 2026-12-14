@@ -9,13 +9,14 @@
  *     cola; el detalle cerrado no se re-amarra (se arma uno NUEVO); link público 'reemplazado'; refacturar con cobro
  *     activo libera y no toca el cobro; consumo de paquete revertido; expediente con otra factura viva queda 'parcial'.
  *  D. Solo HIT: lo mismo por la capa de la app (anularFacturaYLiberar) con un doble del API de la Agenda y correo simulado:
- *     confirmado / 409 → conflicto / sin llave → omitido; correo + evento; el correo que falla no revierte; la anulación
+ *     confirmado SOLO tras volver a leer (PENDIENTE sin número) / número sin borrar → error / 409 → conflicto / sin llave → omitido; correo + evento; el correo que falla no revierte; la anulación
  *     con cobro activo sigue bloqueada.
  *
  * Uso: npx tsx scripts/validate-anular-libera.ts local
  *        (A, B y C contra un Postgres EN MEMORIA con la cadena 001 → 044: no toca HIT ni Golden. Necesita
  *         @electric-sql/pglite: `npm i --no-save @electric-sql/pglite`, o instalarlo en otra carpeta y pasarla en PGLITE_DIR.)
- *      npx tsx scripts/validate-anular-libera.ts hit [--solo-limpiar | --sin-hit]
+ *      npx tsx --conditions=react-server scripts/validate-anular-libera.ts hit [--solo-limpiar | --sin-hit]
+ *        (--conditions=react-server: la parte D importa la capa de datos, que es 'server-only')
  *
  * GUARDA DE GOLDEN: este validador ESCRIBE. Solo corre con `hit` o `local` EXPLÍCITO (sin argumento no corre), solo carga
  * .env.hit.vercel y se niega si la base apuntada es la de .env.local (Golden).
@@ -147,6 +148,10 @@ async function dbLocal(): Promise<Db> {
     'liberarFactura: RPC → aviso a la Agenda → correo → evento, en ese orden (el aviso y el correo no bloquean)');
   ok(/statusCobro: 'PENDIENTE', numeroFactura: null, fechaFactura: null/.test(fa) && /siActualizadoEn: si/.test(fa) && /e\.status === 409/.test(fa.slice(fa.indexOf('export async function avisarLiberacionAgenda'))) && /'omitido'/.test(fa.slice(fa.indexOf('export async function avisarLiberacionAgenda'))),
     'aviso a la Agenda: POST /lote con statusCobro PENDIENTE sin número y siActualizadoEn; 409 → conflicto; sin llave / write-back apagado → omitido');
+  const aviso = fa.slice(fa.indexOf('export async function avisarLiberacionAgenda'));
+  ok(aviso.indexOf('await api.lote(items)') > 0 && aviso.indexOf('await api.leerExpediente(row.id_externo)') > aviso.indexOf('await api.lote(items)') && /la Agenda no borró el número de factura/.test(aviso) && !/'confirmado', `PENDIENTE en Agenda \(\$\{r\.status\}\)`/.test(aviso)
+    && aviso.indexOf("'confirmado', `PENDIENTE y sin número en la Agenda") > aviso.indexOf('const numero = String(cobro?.numeroFactura'),
+    'aviso a la Agenda: el 200 de /lote no confirma; se vuelve a leer cada expediente y solo queda «confirmado» si dice PENDIENTE sin número; si el número sigue → error «la Agenda no borró el número de factura»');
   const accLib = acc.slice(acc.indexOf('export async function liberarProcesosFacturaAction'));
   ok(/liberarProcesosFacturaAction/.test(acc) && /reintentarAvisoLiberacionAction/.test(acc) && (accLib.match(/autorizar\('anular'\)/g) ?? []).length >= 2, 'acciones «Liberar procesos» y «Reintentar aviso» con el permiso anular');
   ok(/data-previa-liberacion/.test(rd('src/components/facturas/anular-factura-button.tsx')) && /data-detalle-cerrado/.test(rd('src/components/por-facturar/detalle-view.tsx')) && /data-reemplazado/.test(rd('src/components/por-facturar/detalle-imprimible.tsx')) && /reemplazado/.test(rd('src/lib/detalle-link/publico.ts')),
@@ -182,7 +187,7 @@ async function dbLocal(): Promise<Db> {
   if (falta044) { ok(false, `la 044 NO está aplicada en ${BASE.toUpperCase()} (${falta044.slice(0, 140)}): las partes C y D no se pueden correr`); console.log(`\n${pass} 🟢 / ${fail} 🔴`); process.exit(1); }
   ok(true, 'la 044 está aplicada: una factura que no existe → FACTURA_NO_EXISTE');
 
-  const NFS = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `${PREFIJO}F-${n}`);
+  const NFS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `${PREFIJO}F-${n}`);
   const limpiar = async (): Promise<number> => {
     const exps = await db.selectLike('facturacion_expediente', 'id_externo', `${PREFIJO}%`);
     const eids = exps.map(e => String(e.id));
@@ -338,11 +343,15 @@ async function dbLocal(): Promise<Db> {
       const { crearAgendaApi } = await import('../src/lib/facturacion-agenda/agenda-api');
       const { ultimosMock } = await import('../src/lib/correo/resend');
       const recibidos: Array<{ url: string; method: string; body: { items?: Array<Record<string, unknown>> } | null }> = [];
-      const doble = (status: number, cuerpo: unknown) => crearAgendaApi({ baseUrl: 'http://doble-agenda', apiKey: 'llave-de-prueba', esperar: async () => {}, maxIntentos: 1,
+      /** `leer`: lo que la Agenda devuelve al volver a leer cada expediente DESPUÉS del aviso (por defecto 404). */
+      type Leer = (id: string) => { status: number; body: unknown };
+      const comoQuedo = (statusCobro: string, numeroFactura: string | null): Leer => id => ({ status: 200, body: { expediente: { id, actualizadoEn: '2026-12-14T09:00:00.000Z', cobro: { statusCobro, estatusPago: null, numeroFactura, fechaFactura: numeroFactura ? '2026-12-08' : null } } } });
+      const doble = (status: number, cuerpo: unknown, leer: Leer = () => ({ status: 404, body: { error: 'no_encontrado' } })) => crearAgendaApi({ baseUrl: 'http://doble-agenda', apiKey: 'llave-de-prueba', esperar: async () => {}, maxIntentos: 1,
         fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => { const method = String(init?.method ?? 'GET'); recibidos.push({ url: String(url), method, body: init?.body ? JSON.parse(String(init.body)) : null });
-          return method === 'GET' ? new Response(JSON.stringify({ error: 'no_encontrado' }), { status: 404 }) : new Response(JSON.stringify(cuerpo), { status }); }) as typeof fetch });
-      const [F5, F6, F7, F8] = NFS.slice(4);
-      await sembrar([{ ext: 'D1', servicios: ['SOCIOECONOMICO', 'POLIGRAFO'] }, { ext: 'D2', servicios: ['POLIGRAFO'] }, { ext: 'E1', servicios: ['POLIGRAFO'] }, { ext: 'G1', servicios: ['POLIGRAFO'] }, { ext: 'H1', servicios: ['POLIGRAFO'] }]);
+          if (method === 'GET') { const l = leer(decodeURIComponent(String(url).split('/').pop() ?? '')); return new Response(JSON.stringify(l.body), { status: l.status }); }
+          return new Response(JSON.stringify(cuerpo), { status }); }) as typeof fetch });
+      const [F5, F6, F7, F8, F9] = NFS.slice(4);
+      await sembrar([{ ext: 'D1', servicios: ['SOCIOECONOMICO', 'POLIGRAFO'] }, { ext: 'D2', servicios: ['POLIGRAFO'] }, { ext: 'E1', servicios: ['POLIGRAFO'] }, { ext: 'G1', servicios: ['POLIGRAFO'] }, { ext: 'H1', servicios: ['POLIGRAFO'] }, { ext: 'J1', servicios: ['POLIGRAFO'] }, { ext: 'J2', servicios: ['POLIGRAFO'] }]);
       const idsF5 = [await cid('D1', 'SOCIOECONOMICO'), await cid('D1', 'POLIGRAFO'), await cid('D2', 'POLIGRAFO')];
       const D5 = await detalleFacturado(F5, idsF5, true);
       await confirmarEnAgenda('D1', F5); await confirmarEnAgenda('D2', F5);
@@ -350,7 +359,7 @@ async function dbLocal(): Promise<Db> {
 
       // D1) anular: Agenda confirma, correo y evento
       ultimosMock.length = 0;
-      const r5 = await anularFactura(F5, 'NIT equivocado', 'Error en datos', opts(doble(200, { actualizados: 2, expedientes: [] })));
+      const r5 = await anularFactura(F5, 'NIT equivocado', 'Error en datos', opts(doble(200, { actualizados: 2, expedientes: [] }, comoQuedo('PENDIENTE', null))));
       const lote = recibidos.find(x => x.method === 'POST' && x.url.endsWith('/lote'))?.body?.items ?? [];
       ok(r5.ok && !!r5.liberacion && r5.liberacion.pruebas === 3 && r5.liberacion.expedientes === 2 && r5.liberacion.agenda.confirmados === 2 && L.sinConfirmarAgenda(r5.liberacion.agenda) === 0 && r5.liberacion.detalles[0]?.cerrado === true,
         `anularFacturaYLiberar(${F5}): anula, libera 2 procesos / 3 pruebas, cierra ${D5.correlativo} y la Agenda confirma los 2${r5.ok ? '' : ' · ' + (r5.error ?? '')}${r5.liberacionError ? ' · ' + r5.liberacionError : ''}`);
@@ -361,7 +370,17 @@ async function dbLocal(): Promise<Db> {
       const evs = await db.select('cobranza_evento', { cliente_id: CLI });
       const ev5 = evs.find(e => e.tipo === 'factura_anulada' && (e.facturas as string[] ?? []).includes(F5));
       ok(!!ev5 && ev5.origen === 'automatico' && /volvieron a Por facturar/.test(String(ev5.comentario)) && String(ev5.comentario).includes(D5.correlativo) && !!r5.liberacion?.eventoId, `bitácora de cobranza: evento factura_anulada («${String(ev5?.comentario ?? '').slice(0, 110)}…»)`);
-      ok((await exp('D1')).liberacion_estado === 'confirmado' && (await exp('D2')).status_cobro_externo === 'PENDIENTE' && (await compsDe('D1')).every(c => c.factura_id === null && c.detalle_id === null), 'los expedientes quedan «confirmado» y las pruebas en cola');
+      const relecturas = recibidos.filter(x => x.method === 'GET' && /\/expedientes\//.test(x.url)).length;
+      ok((await exp('D1')).liberacion_estado === 'confirmado' && /verificado al volver a leer/.test(String((await exp('D1')).liberacion_detalle)) && relecturas === 2 && (await exp('D2')).status_cobro_externo === 'PENDIENTE' && (await exp('D2')).numero_factura_externo === null && (await compsDe('D1')).every(c => c.factura_id === null && c.detalle_id === null),
+        'un 200 de /lote no basta: se vuelve a leer cada expediente (2 GET) y queda «confirmado» porque la Agenda dice PENDIENTE sin número; las pruebas en cola');
+
+      // D1b) /lote responde 200 pero la Agenda NO borró el número (o no quedó en PENDIENTE) → error, nunca «confirmado»
+      const idJ1 = await cid('J1', 'POLIGRAFO'), idJ2 = await cid('J2', 'POLIGRAFO'); await emitir(F9, [idJ1, idJ2]); await confirmarEnAgenda('J1', F9); await confirmarEnAgenda('J2', F9);
+      const r9 = await anularFactura(F9, 'duplicada', 'Error en datos', opts(doble(200, { actualizados: 2, expedientes: [] }, id => id.endsWith('J1') ? comoQuedo('PENDIENTE', F9)(id) : comoQuedo('FACTURADO', null)(id))));
+      const j1 = await exp('J1'), j2 = await exp('J2');
+      ok(r9.ok && r9.liberacion?.agenda.confirmados === 0 && r9.liberacion.agenda.errores === 2 && L.sinConfirmarAgenda(r9.liberacion.agenda) === 2 && j1.liberacion_estado === 'error' && /la Agenda no borró el número de factura/.test(String(j1.liberacion_detalle)) && String(j1.numero_factura_externo) === F9
+        && j2.liberacion_estado === 'error' && /no dejó el cobro en PENDIENTE/.test(String(j2.liberacion_detalle)) && /no borró el número de factura/.test(r9.liberacion.agenda.detalle) && L.resumenLiberacion(r9.liberacion).atencion && (await comp('J1', 'POLIGRAFO')).factura_id === null,
+        `/lote responde 200 pero al volver a leer el número sigue ahí (o el cobro no quedó PENDIENTE): quedan en «error» («${String(j1.liberacion_detalle).slice(0, 60)}…»), 0 confirmados, y la pantalla avisa 2 sin confirmar`);
 
       // D2) 409 → conflicto, sin romper
       const idE = await cid('E1', 'POLIGRAFO'); await emitir(F6, [idE]); await confirmarEnAgenda('E1', F6);
