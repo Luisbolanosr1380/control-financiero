@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { autorizar, exigir } from '@/lib/auth/guard';
 import {
-  activarTarifa, aprobarTarifa, aprobarTarifasPorNit, crearTarifa, editarTarifa, generarTarifasCliente, getTarifa, listarHistorialTarifa, planGenerarTarifas, resolverTarifaExpediente, verificarDuplicadoTarifa,
+  activarTarifa, aprobarTarifa, aprobarTarifasPorNit, crearTarifa, editarTarifa, marcarNoAplicaTarifa, generarTarifasCliente, getTarifa, listarHistorialTarifa, planGenerarTarifas, resolverTarifaExpediente, verificarDuplicadoTarifa,
   type AprobarLoteResult, type GenerarResult, type PlanGenerarCliente, type TarifaInput, type TarifaResult,
 } from '@/lib/db/tarifario';
 import type { HistorialTarifa } from '@/lib/tarifario/antiguedad';
@@ -65,6 +65,18 @@ export async function activarTarifaAction(id: string, activo: boolean): Promise<
 }
 
 /** Aprobar en lote las pendientes (no Q0) de un cliente: mismo permiso que aprobar una. */
+/**
+ * 045 · «No se cobra (no aplica)» de una fila: mismo permiso que edita el tarifario ('catalogos'). Re-resuelve la cola
+ * del cliente: las pruebas de ese servicio salen de «Falta tarifa» (o vuelven, al apagarlo).
+ */
+export async function marcarNoAplicaTarifaAction(id: string, noAplica: boolean, motivo?: string): Promise<TarifaResult> {
+  const permiso = await autorizar('catalogos');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await marcarNoAplicaTarifa(id, noAplica === true, permiso.email, motivo);
+  if (r.ok) revalidatePath('/tarifario', 'layout');
+  return r.ok ? conReresueltos(r, await reresolverNit((await getTarifa(id))?.nit)) : r;
+}
+
 export async function aprobarTarifasPorNitAction(nit: string): Promise<AprobarLoteResult> {
   const permiso = await autorizar('catalogos');
   if (!permiso.ok) return { ok: false, error: permiso.error };

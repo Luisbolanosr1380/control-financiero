@@ -13,6 +13,9 @@
  *    METROPOLITANA y DEPARTAMENTAL se resuelve igual (es lo común); si
  *    difiere → "ambigua" y hay que indicarlo.
  *  - Q0 = "sin tarifa" (no gratis): se devuelve como tal, nunca como precio.
+ *  - 045 · NO APLICA: una fila con `noAplica` dice «a este cliente este servicio no se le cobra». Es un dato
+ *    explícito y aparte de Q0: el motor devuelve el estado `no_aplica` (ni `sin_tarifa` ni `ok`) y el monto de la
+ *    fila se ignora. Usa la misma llave de siempre; gana sobre una fila con precio de la misma combinación.
  *  - COMPLETO = POLIGRAFO + SOCIOECONOMICO: se resuelven los dos y se suman.
  *  - Varias tarifas activas para la misma llave canónica (duplicado con
  *    distinta grafía): mismo monto → ok con aviso; distinto → ambigua.
@@ -41,6 +44,8 @@ export interface Tarifa {
   activo: boolean;
   /** Última modificación de la fila (fallback de "precio desde" cuando no hay historial ni año). */
   updatedAt?: string | null;
+  /** 045: acordado que este servicio NO se le cobra a este cliente. El monto se ignora (se guarda en 0). */
+  noAplica?: boolean;
 }
 
 export interface Expediente {
@@ -52,12 +57,19 @@ export interface Expediente {
   territorio?: string | null;
 }
 
+/** 045: la fila dice «no se cobra» (dato explícito; nada que ver con el monto). */
+export const esNoAplica = (t: Pick<Tarifa, 'noAplica'>): boolean => t.noAplica === true;
+/** Q0 de verdad: sin tarifa definida, hay que pactarla. Una fila «no aplica» también guarda 0 pero NO es esto. */
+export const sinTarifaDefinida = (t: Pick<Tarifa, 'monto' | 'noAplica'>): boolean => !esNoAplica(t) && esSinTarifa(t.monto);
+
 /** Alias conocido → NIT (catálogo de clientes + alias del tarifario). */
 export interface AliasCliente { nombre: string; nit: string | null | undefined }
 
 export type ResultadoLookup =
   | { estado: 'ok'; nit: string; monto: number; iva: number; total: number; tarifa: Tarifa; componentes?: Tarifa[]; aprobada: boolean; avisos: string[] }
   | { estado: 'sin_tarifa'; nit: string; tarifa: Tarifa; componentes?: Tarifa[]; mensaje: string }
+  /** 045: hay una fila «no aplica» para la combinación: acordado que no se cobra. */
+  | { estado: 'no_aplica'; nit: string; tarifa: Tarifa; mensaje: string }
   | { estado: 'ambigua'; nit: string; candidatas: Tarifa[]; mensaje: string }
   | { estado: 'no_encontrada'; nit: string; candidatas: Tarifa[]; mensaje: string }
   | { estado: 'cliente_no_identificado'; mensaje: string };
@@ -171,6 +183,16 @@ export function resolverTarifa(tarifas: readonly Tarifa[], exp: Expediente, clie
     const delTipo = delCliente.filter(t => canonTipoPrueba(t.tipoPrueba) === tp);
     const cands = usaCategoria(forma) ? delTipo.filter(t => canonCategoria(t.categoria) === cat) : delTipo;
     const etiqueta = usaCategoria(forma) ? `${tp} ${cat}` : tp;
+    // 045: una fila «no aplica» de la combinación gana (el monto no cuenta). Con territorio en el expediente se mira solo
+    // ese territorio; sin territorio, vale si TODAS las filas de la combinación son «no aplica» (si no, hay que indicarlo).
+    const enTer = usaTerritorio(forma) && ter ? cands.filter(c => canonTerritorio(c.territorio) === ter) : cands;
+    const noAplican = enTer.filter(c => c.noAplica);
+    if (noAplican.length) {
+      if (noAplican.length === enTer.length || !usaTerritorio(forma)) return { estado: 'no_aplica', nit, tarifa: noAplican[0], mensaje: `${etiquetaFila(noAplican[0])}: no aplica. Acordado con el cliente que no se cobra (tarifario).` };
+      return { estado: 'ambigua', nit, candidatas: enTer, mensaje: ter
+        ? `${etiqueta} ${ter} tiene una fila «no aplica» y otra con precio para la misma combinación del NIT ${nit}: dejá una sola en el tarifario.`
+        : `${etiqueta} no se cobra en ${[...new Set(noAplican.map(c => canonTerritorio(c.territorio)))].join(' ni en ')} pero sí en otro territorio: indicá METROPOLITANA o DEPARTAMENTAL.` };
+    }
     // Formas sin territorio (único / por categoría): el territorio del expediente se ignora por completo.
     const r = !usaTerritorio(forma) ? elegirSinTerritorio(cands, nit, etiqueta, forma === 'unico' ? 'unico' : 'categoria') : elegir(cands, nit, ter);
     if (!r) {

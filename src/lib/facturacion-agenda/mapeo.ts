@@ -22,6 +22,11 @@
  *    sale del pagador del expediente (facturacion_pagador → pagador_alias); sin ninguno → "cliente sin mapear"
  *    con el detalle «Intermediario: falta asignar quién paga». La forma B (prefijo) no cambia la resolución.
  *  - Precio del tarifario SIN IVA; IVA 12 %. No se reimplementa el motor.
+ *  - 045 · NO APLICA: la Agenda dice qué se hizo (situacion.ts no cambia); encima, una decisión comercial puede decir
+ *    que una prueba cobrable NO se cobra. Dos niveles: la marca POR PRUEBA (facturacion_prueba_no_aplica, se lee
+ *    antes que el tarifario) y la fila «no aplica» del TARIFARIO (por cliente y servicio; con intermediario manda su
+ *    fila y, si no tiene, la del pagador). En los dos la prueba queda `no_cobra` con `estado_tarifa = 'no_aplica'`:
+ *    sale de la cola, de «Falta tarifa» y de En proceso. Q0 sigue siendo «sin tarifa definida», nunca «no se cobra».
  */
 import { canonCategoria, canonTipoPrueba, formaPrecio, normalizarTexto, precioConIva, round2, totalesFel, usaCategoria } from '@/lib/tarifario/canon';
 import { resolverTarifa, type Tarifa } from '@/lib/tarifario/lookup';
@@ -79,12 +84,21 @@ export function categoriaDe(exp: Pick<ExpedienteAgenda, 'categoriaPrueba' | 'cat
   return String(exp.categoriaPrueba ?? exp.categoria ?? '').trim();
 }
 
+/** 045: motivo de una prueba que el TARIFARIO marca «no aplica» (regla por cliente y servicio). */
+export const MOTIVO_NO_APLICA_TARIFARIO = 'no aplica tarifa: acuerdo con el cliente (tarifario)';
+/** 045: llave de la marca «no aplica» por prueba: expediente de la Agenda + servicio de la prueba (el FEE es su propio servicio). */
+export const claveNoAplica = (idExterno: string, servicio: string): string => `${String(idExterno).trim()}|${normalizarTexto(servicio)}`;
+/** 045: marca vigente de una prueba (facturacion_prueba_no_aplica sin revertir). */
+export interface MarcaNoAplica { motivo: string; usuario: string }
+
 export interface ContextoPrecio extends ContextoPagador {
   /** empresa.id de la Agenda → NIT comparable del cliente de financiero (solo mapeos activos). */
   nitPorEmpresa: ReadonlyMap<string, string>;
   tarifas: readonly Tarifa[];
   /** 018: empresa.id → motivo de las empresas marcadas "no se factura" (gana sobre el mapeo; las psicométricas ganan primero). */
   noFacturaEmpresas?: ReadonlyMap<string, string>;
+  /** 045: claveNoAplica(idExterno, servicio) → marca vigente «no aplica» de esa prueba. Se lee antes que el tarifario. */
+  noAplicaPrueba?: ReadonlyMap<string, MarcaNoAplica>;
 }
 
 /** 024: una prueba calculada (situación + precio), tal como va a facturacion_componente. 025: + fecha de resultado candidata (la RPC decide si la fija). */
@@ -129,7 +143,13 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
     const f = fechaResultadoDe(exp, d.servicio, d.situacion, { unaPrueba: servicios.length === 1, detectadoEn: opts.detectadoEn });
     return { ...d, fechaResultado: f.fecha, fechaResultadoFuente: f.fuente, motivo: f.inconsistencia ? `${d.motivo} · ${f.inconsistencia}` : d.motivo };
   });
-  const sinPrecio = (estadoTarifa: EstadoTarifa, detalleTarifa: string): PruebaCalculada[] => decisiones.map(d => ({ ...d, categoria: cat, territorio: ter, monto: null, estadoTarifa, detalleTarifa, tarifarioId: null, aprobada: null }));
+  // 045: la prueba no se cobra por decisión comercial (marca por prueba o fila «no aplica» del tarifario).
+  const comoNoAplica = (d: (typeof decisiones)[number], motivo: string, detalleTarifa: string, tarifarioId: string | null): PruebaCalculada => ({ ...d, situacion: 'no_cobra', motivo, categoria: cat, territorio: ter, monto: null, estadoTarifa: 'no_aplica', detalleTarifa, tarifarioId, aprobada: null });
+  const porMarca = (d: (typeof decisiones)[number]): PruebaCalculada | null => {
+    const m = ctx.noAplicaPrueba?.get(claveNoAplica(exp.id, d.servicio));
+    return m ? comoNoAplica(d, `no aplica: ${m.motivo} (${m.usuario})`, `No aplica: ${m.motivo} (${m.usuario}). Marcada en Por facturar; se puede deshacer.`, null) : null;
+  };
+  const sinPrecio = (estadoTarifa: EstadoTarifa, detalleTarifa: string, conMarcas = false): PruebaCalculada[] => decisiones.map(d => (conMarcas ? porMarca(d) : null) ?? ({ ...d, categoria: cat, territorio: ter, monto: null, estadoTarifa, detalleTarifa, tarifarioId: null, aprobada: null }));
   const empresaId = String(exp.empresa?.id ?? '').trim();
   // 040: en una empresa de forma A el cliente es el que paga ESTE expediente (asignación → alias), no el de la empresa.
   const formaA = esFormaA(empresaId, ctx);
@@ -141,7 +161,7 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
   if (esPsicometrica(exp)) { const detalle = 'PSICOMETRICAS no se factura individual: trato aparte (solo un paquete prepagado la descuenta).'; return { ...base, estado: 'excluido_psicometrica', nit: nitDeEmpresa, monto: null, detalle, pruebas: sinPrecio('excluido_psicometrica', detalle) }; }
   if (empresaId && ctx.noFacturaEmpresas?.has(empresaId)) { const detalle = `La empresa está marcada como "no se factura" por este flujo (${ctx.noFacturaEmpresas.get(empresaId) || 'interno / no aplica'}).`; return { ...base, estado: 'excluido_no_factura', nit: null, monto: null, detalle, pruebas: sinPrecio('excluido_no_factura', detalle) }; }
   const nit = nitDeEmpresa;
-  if (!nit) { const detalle = formaA ? DETALLE_FALTA_PAGADOR : empresaId ? `La empresa "${exp.empresa?.nombre ?? empresaId}" no está mapeada a un cliente de financiero.` : 'El expediente no trae empresa.'; return { ...base, estado: 'cliente_sin_mapear', nit: null, monto: null, detalle, pruebas: sinPrecio('cliente_sin_mapear', detalle) }; }
+  if (!nit) { const detalle = formaA ? DETALLE_FALTA_PAGADOR : empresaId ? `La empresa "${exp.empresa?.nombre ?? empresaId}" no está mapeada a un cliente de financiero.` : 'El expediente no trae empresa.'; return { ...base, estado: 'cliente_sin_mapear', nit: null, monto: null, detalle, pruebas: sinPrecio('cliente_sin_mapear', detalle, true) }; }
   if (!servicios.length) {
     // "COMPLETO" suelto no es un servicio: cada mitad viene en su propia fila con POLIGRAFO o SOCIOECONOMICO.
     const detalle = compacto(exp.procesoSolicitado).includes('COMPLET')
@@ -150,7 +170,7 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
     return { ...base, estado: 'sin_tarifa', nit, monto: null, detalle, pruebas: [] };
   }
   // Precio de UN servicio (forma de precio del servicio; categoría/territorio del expediente).
-  const precioDe = (s: string): { ok: true; partes: Tarifa[]; avisos: string[] } | { ok: false; mensaje: string } => {
+  const precioDe = (s: string): { ok: true; partes: Tarifa[]; avisos: string[] } | { ok: false; mensaje: string; /** 045: la fila «no aplica» que decidió */ noAplica?: Tarifa } => {
     // Solo las formas con categoría (matriz y SOCIO VIRTUAL) la exigen: SOCIO EMPRESARIAL / FEE (por territorio) e INFORNET (único) resuelven sin ella.
     if (usaCategoria(formaPrecio(s)) && !cat) return { ok: false, mensaje: `${s} se cobra por categoría y el expediente no trae categoría de prueba (PRE EMPLEO / RUTINA / ESPECIFICO).` };
     // 041: lo que llega POR un intermediario se cobra a su precio pactado; si al intermediario le falta ese servicio
@@ -159,14 +179,21 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
     if (tInt && tInt.nit !== nit) {
       const ri = resolverTarifa(ctx.tarifas, { nit: tInt.nit, tipoPrueba: s, categoria: cat, territorio: ter || undefined });
       if (ri.estado === 'ok') return { ok: true, partes: ri.componentes ?? [ri.tarifa], avisos: [...ri.avisos, `Precio del intermediario ${tInt.nombre}.`] };
+      // 045: la fila «no aplica» gana en el nivel donde está: si el intermediario la tiene, no se mira al pagador.
+      if (ri.estado === 'no_aplica') return { ok: false, noAplica: ri.tarifa, mensaje: `${ri.mensaje} Regla del intermediario ${tInt.nombre}.` };
     }
     const r = resolverTarifa(ctx.tarifas, { nit, tipoPrueba: s, categoria: cat, territorio: ter || undefined });
+    if (r.estado === 'no_aplica') return { ok: false, noAplica: r.tarifa, mensaje: r.mensaje };
     if (r.estado !== 'ok') return { ok: false, mensaje: r.mensaje };
     return { ok: true, partes: r.componentes ?? [r.tarifa], avisos: r.avisos };
   };
   // 024: cada prueba con su propio precio (el FEE con su tarifa; sin tarifa no bloquea a las demás).
   const pruebas: PruebaCalculada[] = decisiones.map(d => {
+    // 045: la marca por prueba se lee antes que el tarifario; después, la fila «no aplica» del tarifario.
+    const marcada = porMarca(d);
+    if (marcada) return marcada;
     const p = precioDe(d.servicio);
+    if (!p.ok && p.noAplica) return comoNoAplica(d, MOTIVO_NO_APLICA_TARIFARIO, p.mensaje, p.noAplica.id);
     if (!p.ok) return { ...d, categoria: cat, territorio: ter, monto: null, estadoTarifa: 'sin_tarifa', detalleTarifa: p.mensaje, tarifarioId: null, aprobada: null };
     const t = p.partes[0];
     return { ...d, categoria: canonCategoria(t.categoria), territorio: normalizarTexto(t.territorio), monto: round2(p.partes.reduce((a, x) => a + Number(x.monto), 0)), estadoTarifa: 'resuelta', detalleTarifa: [...new Set(p.avisos)].join(' '), tarifarioId: t.id, aprobada: !!t.aprobadoEn };
@@ -174,11 +201,16 @@ export function clasificarExpediente(exp: ExpedienteAgenda, ctx: ContextoPrecio,
   // Resolución de precio del expediente entero (como antes del cobro por prueba): cada servicio de la fila se cotiza y se SUMA solo si la fila trae varios.
   const partes: Tarifa[] = []; const avisos: string[] = [];
   const prefijo = (s: string) => (servicios.length > 1 ? `${s}: ` : '');
+  // 045: si ninguna prueba se cobra por «no aplica», el expediente entero queda 'no_aplica' (no 'sin_tarifa').
+  const DETALLE_NO_APLICA = 'No aplica tarifa: acordado que no se cobra.';
+  if (pruebas.length && pruebas.every(p => p.estadoTarifa === 'no_aplica')) return { ...base, estado: 'no_aplica', nit, monto: null, detalle: DETALLE_NO_APLICA, pruebas };
   for (const s of servicios) {
     const r = precioDe(s);
+    if (!r.ok && r.noAplica) continue;   // 045: ese servicio no se cobra: no suma ni deja al expediente «sin tarifa»
     if (!r.ok) return { ...base, estado: 'sin_tarifa', nit, monto: null, detalle: prefijo(s) + r.mensaje, pruebas };
     partes.push(...r.partes); avisos.push(...r.avisos);
   }
+  if (!partes.length) return { ...base, estado: 'no_aplica', nit, monto: null, detalle: DETALLE_NO_APLICA, pruebas };
   const monto = round2(partes.reduce((s, t) => s + Number(t.monto), 0));
   return {
     ...base, estado: 'resuelta', nit, monto,

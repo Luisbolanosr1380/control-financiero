@@ -40,6 +40,7 @@ import type { Customer } from '@/lib/types';
 import { calzaPrefijo, indicePagadores, resolverPagador, resumirIntermediarios, sugerirPagador, textoGeneradoPor, type ResumenIntermediario } from '@/lib/facturacion-agenda/intermediarios';
 import { filasIntermediarios, getIntermediarios, intermediarioPorEmpresa, leerPagadores } from './intermediarios';
 import { vistaEnProceso } from './en-proceso';
+import { leerNoAplica } from './no-aplica';
 import type { ResumenEnProceso } from '@/lib/facturacion-agenda/en-proceso';
 
 const FUENTE = FUENTE_AGENDA;
@@ -172,7 +173,8 @@ export const noFacturaPorEmpresa = (mapeos: readonly ClienteExterno[]): Map<stri
 
 export interface Contexto extends ContextoPrecio { mapeos: ClienteExterno[]; clienteUuidPorEmpresa: Map<string, string>; /** 040: prefijos de la Agenda de los intermediarios activos (una empresa nueva «WALMART/XYZ» queda etiquetada en el sync) */ prefijos: { prefijo: string; intermediarioId: string }[] }
 export async function cargarContexto(): Promise<Contexto> {
-  const [tarifas, mapeos] = await Promise.all([getTarifario(), getMapeos()]);
+  // 045: las marcas «no aplica» por prueba (vacío sin la migración) viajan en el contexto: el mapeo las lee antes que el tarifario.
+  const [tarifas, mapeos, noAplicaPrueba] = await Promise.all([getTarifario(), getMapeos(), leerNoAplica()]);
   // 040: quién paga cada expediente de las empresas de forma A (solo se lee si hay alguna) y los prefijos de los intermediarios.
   const formaA = formaAPorEmpresa(mapeos);
   const [pagadores, intermediarios] = await Promise.all([formaA.size ? leerPagadores() : Promise.resolve(null), mapeos.some(m => m.intermediarioId) ? getIntermediarios() : Promise.resolve([])]);
@@ -182,6 +184,7 @@ export async function cargarContexto(): Promise<Contexto> {
     pagadorPorExpediente: formaA, pagadorDeExpediente: pagadores?.deExpediente ?? new Map(), pagadorAlias: pagadores?.alias ?? new Map(),
     prefijos: intermediarios.filter(i => i.activo && i.prefijoAgenda).map(i => ({ prefijo: i.prefijoAgenda!, intermediarioId: i.id })),
     tarifaIntermediario: tarifaPorEmpresa(mapeos, intermediarios),
+    noAplicaPrueba,
   };
 }
 

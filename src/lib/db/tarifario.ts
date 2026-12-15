@@ -13,7 +13,7 @@
  */
 import { supabase, fetchAll } from '@/lib/supabase/client';
 import { nitComparable, nitEsPlaceholder } from '@/lib/clientes/nit';
-import { canonCategoria, canonTerritorio, canonTipoPrueba, dimTexto, llaveEfectiva, normalizarTexto, round2, usaCategoria, usaTerritorio } from '@/lib/tarifario/canon';
+import { CATEGORIAS, TERRITORIOS, UNICA, canonCategoria, canonTerritorio, canonTipoPrueba, dimTexto, formaPrecio, llaveEfectiva, normalizarTexto, round2, usaCategoria, usaTerritorio } from '@/lib/tarifario/canon';
 import { planGenerar, resumenPlan, type PlanGenerar } from '@/lib/tarifario/generar';
 import { buscarDuplicado, resolverTarifa, type AliasCliente, type Expediente, type ResultadoLookup, type Tarifa } from '@/lib/tarifario/lookup';
 import { resumenPorEmpresa, type EmpresaTarifario } from '@/lib/tarifario/resumen';
@@ -23,6 +23,7 @@ import { getClientes, nitValido } from './clientes';
 interface Row {
   id: string; nit: string; razon_social: string | null; tipo_prueba: string; categoria: string; territorio: string;
   monto: number | string; anio: string | null; aprobado_por: string | null; aprobado_en: string | null; activo: boolean; updated_at: string | null;
+  /** 045 (una base sin la migración no trae la columna) */ no_aplica?: boolean | null;
 }
 interface HistRow {
   id: string; seq: number | string; tarifario_id: string; nit: string; tipo_prueba: string; categoria: string; territorio: string; accion: AccionHistorial;
@@ -31,7 +32,7 @@ interface HistRow {
 
 const rowToTarifa = (r: Row): Tarifa => ({
   id: r.id, nit: r.nit, razonSocial: r.razon_social ?? '', tipoPrueba: r.tipo_prueba, categoria: r.categoria, territorio: r.territorio,
-  monto: Number(r.monto), anio: r.anio ?? '', aprobadoPor: r.aprobado_por ?? '', aprobadoEn: r.aprobado_en, activo: !!r.activo, updatedAt: r.updated_at ?? null,
+  monto: Number(r.monto), anio: r.anio ?? '', aprobadoPor: r.aprobado_por ?? '', aprobadoEn: r.aprobado_en, activo: !!r.activo, updatedAt: r.updated_at ?? null, noAplica: r.no_aplica === true,
 });
 const num = (v: number | string | null): number | null => (v === null || v === undefined ? null : Number(v));
 const rowToHist = (r: HistRow): HistorialTarifa => ({
@@ -137,7 +138,7 @@ export async function aprobarTarifasPorNit(nit: string, actor: string): Promise<
   const activas = propias.filter(t => t.activo);
   if (activas.length === 0) return { ok: false, error: `El NIT ${k} no tiene tarifas activas.` };
   const aprobables = activas.filter(t => !t.aprobadoEn && t.monto > 0);
-  const omitidasQ0 = activas.filter(t => t.monto <= 0).length;
+  const omitidasQ0 = activas.filter(t => t.monto <= 0 && !t.noAplica).length;   // 045: una fila «no aplica» no es un Q0 pendiente
   if (aprobables.length === 0) return { ok: true, aprobadas: 0, omitidasQ0, mensaje: omitidasQ0 ? `Nada que aprobar: las ${omitidasQ0} en Q0 no se aprueban (sin tarifa definida).` : 'Nada que aprobar: todas las tarifas ya están aprobadas.' };
   const error = await actualizarFilas(sb, aprobables.map(t => t.id), { aprobado_por: actor, aprobado_en: new Date().toISOString() }, actor);
   if (error) return { ok: false, error };
@@ -162,7 +163,20 @@ export interface TarifaInput {
   monto: number; anio?: string;
   /** El usuario ya vio el aviso de combinación repetida y quiere guardar igual. */
   confirmarDuplicado?: boolean;
+  /** 045: «No se cobra (no aplica)»: acordado que este servicio no se le cobra al cliente. El monto se ignora y se guarda en 0. */
+  noAplica?: boolean;
+  /** 045: por qué no aplica (queda en la bitácora del tarifario). */
+  motivo?: string;
 }
+
+export const FALTA_045 = 'Falta aplicar la migración 045_no_aplica_tarifa en esta base.';
+/** 045: true si el tarifario de esta base ya tiene la columna `no_aplica`. */
+export async function noAplicaDisponible(): Promise<boolean> {
+  const sb = supabase(); if (!sb) return false;
+  const { error } = await sb.from('tarifario').select('no_aplica').limit(1);
+  return !error;
+}
+const motivoLimpio = (m: string | null | undefined): string => String(m ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
 export type TarifaResult = { ok: true; id: string; mensaje: string } | { ok: false; error: string; duplicado?: { id: string; descripcion: string } };
 
 function validar(input: TarifaInput): { nit: string; razonSocial: string; tipoPrueba: string; categoria: string; territorio: string; monto: number; anio: string } | string {
@@ -190,14 +204,17 @@ export async function crearTarifa(input: TarifaInput, actor: string): Promise<Ta
   const sb = supabase(); if (!sb) return { ok: false, error: 'El tarifario requiere el backend Supabase.' };
   const v = validar(input); if (typeof v === 'string') return { ok: false, error: v };
   const todas = await getTarifario();
+  const noAplica = input.noAplica === true;
+  if (noAplica && !(await noAplicaDisponible())) return { ok: false, error: FALTA_045 };
   const dup = buscarDuplicado(todas, v);
   if (dup && !input.confirmarDuplicado) return { ok: false, error: `Ya existe una tarifa para esta combinación: ${descTarifa(dup)}.`, duplicado: { id: dup.id, descripcion: descTarifa(dup) } };
   const razon = v.razonSocial || todas.find(t => nitComparable(t.nit) === v.nit)?.razonSocial || (await getClientes().catch(() => [])).find(c => nitComparable(c.nit) === v.nit)?.name || '';
   const r = await insertarFila(sb, {
     nit: v.nit, razon_social: razon || null, tipo_prueba: v.tipoPrueba, categoria: v.categoria, territorio: v.territorio,
-    monto: v.monto, anio: v.anio || null, activo: true,
-  }, actor);
+    monto: noAplica ? 0 : v.monto, anio: v.anio || null, activo: true, ...(noAplica ? { no_aplica: true } : {}),
+  }, actor, noAplica ? `No aplica (no se cobra)${motivoLimpio(input.motivo) ? ': ' + motivoLimpio(input.motivo) : ''}` : undefined);
   if ('error' in r) return { ok: false, error: /uq_tarifario_llave/.test(r.error) ? 'Esa combinación exacta ya existe en el tarifario (candado de la base).' : r.error };
+  if (noAplica) return { ok: true, id: r.id, mensaje: `Regla creada: ${v.tipoPrueba} · ${dimTexto(v.categoria)} · ${dimTexto(v.territorio)} · No aplica (no se cobra)` };
   return { ok: true, id: r.id, mensaje: `Tarifa creada: ${v.tipoPrueba} · ${dimTexto(v.categoria)} · ${dimTexto(v.territorio)} · Q${v.monto.toFixed(2)}${v.monto === 0 ? ' (sin tarifa definida)' : ''}` };
 }
 
@@ -266,6 +283,7 @@ export async function editarTarifa(id: string, cambios: { monto?: number; anio?:
   if (cambios.monto !== undefined) {
     const m = Number(cambios.monto);
     if (!Number.isFinite(m) || m < 0) return { ok: false, error: 'El monto debe ser un número ≥ 0 (0 = sin tarifa definida).' };
+    if (t.noAplica && m > 0) return { ok: false, error: 'Esta fila está en «No aplica (no se cobra)»: primero volvé a cobrarla y después cargá el monto.' };
     patch.monto = round2(m);
     if (round2(m) !== t.monto && t.aprobadoEn) { patch.aprobado_por = null; patch.aprobado_en = null; }
   }
@@ -281,10 +299,63 @@ export async function aprobarTarifa(id: string, actor: string): Promise<TarifaRe
   const sb = supabase(); if (!sb) return { ok: false, error: 'El tarifario requiere el backend Supabase.' };
   const t = await getTarifa(id); if (!t) return { ok: false, error: 'Tarifa no encontrada.' };
   if (!t.activo) return { ok: false, error: 'La tarifa está inactiva.' };
+  if (t.noAplica) return { ok: false, error: 'La fila está en «No aplica (no se cobra)»: no hay precio que aprobar.' };
   if (t.monto <= 0) return { ok: false, error: 'No se aprueba una tarifa en Q0: primero hay que cargar el monto pactado.' };
   const error = await actualizarFilas(sb, [id], { aprobado_por: actor, aprobado_en: new Date().toISOString() }, actor);
   if (error) return { ok: false, error };
   return { ok: true, id, mensaje: `Tarifa aprobada por ${actor}.` };
+}
+
+/**
+ * 045 · «No se cobra (no aplica)» de una fila existente. Encender: la fila pasa a `no_aplica`, el monto queda en 0 y se
+ * pierde la aprobación (no hay precio que aprobar). Apagar: vuelve a ser una fila normal en Q0 = «sin tarifa definida»
+ * hasta que se le cargue el monto. Q0 nunca significa «no se cobra».
+ */
+export async function marcarNoAplicaTarifa(id: string, noAplica: boolean, actor: string, motivo?: string): Promise<TarifaResult> {
+  const sb = supabase(); if (!sb) return { ok: false, error: 'El tarifario requiere el backend Supabase.' };
+  if (!(await noAplicaDisponible())) return { ok: false, error: FALTA_045 };
+  const t = await getTarifa(id); if (!t) return { ok: false, error: 'Tarifa no encontrada.' };
+  if (!t.activo) return { ok: false, error: 'La tarifa está inactiva.' };
+  if (!!t.noAplica === noAplica) return { ok: true, id, mensaje: noAplica ? 'La fila ya estaba en «No aplica».' : 'La fila ya se cobraba.' };
+  const m = motivoLimpio(motivo);
+  const patch: Record<string, unknown> = noAplica ? { no_aplica: true, monto: 0, aprobado_por: null, aprobado_en: null } : { no_aplica: false };
+  const error = await actualizarFilas(sb, [id], patch, actor, m || undefined);
+  if (error) return { ok: false, error };
+  return { ok: true, id, mensaje: noAplica ? 'Listo: este servicio no se le cobra a este cliente (No aplica).' : 'La fila vuelve a cobrarse: quedó sin tarifa definida hasta que cargues el monto.' };
+}
+
+/**
+ * 045 · «Aplicar a todo este cliente para este servicio» (desde Por facturar): deja en «No aplica» TODAS las celdas del
+ * servicio para el NIT (las que ya existen se marcan; las que faltan se crean). Es la regla de fondo del tarifario, no N
+ * marcas sueltas por prueba.
+ */
+export async function noAplicaClienteServicio(input: { nit: string; tipoPrueba: string; razonSocial?: string; motivo?: string }, actor: string): Promise<{ ok: true; marcadas: number; creadas: number } | { ok: false; error: string }> {
+  const sb = supabase(); if (!sb) return { ok: false, error: 'El tarifario requiere el backend Supabase.' };
+  if (!(await noAplicaDisponible())) return { ok: false, error: FALTA_045 };
+  const nit = nitComparable(input.nit);
+  if (!nit || nitEsPlaceholder(nit)) return { ok: false, error: 'El cliente no tiene NIT: la regla del tarifario va por NIT.' };
+  const tipoPrueba = canonTipoPrueba(input.tipoPrueba);
+  if (!tipoPrueba || tipoPrueba === 'COMPLETO') return { ok: false, error: 'El servicio no es tarifable.' };
+  const forma = formaPrecio(tipoPrueba);
+  const celdas = (usaCategoria(forma) ? [...CATEGORIAS] : [UNICA]).flatMap(categoria => (usaTerritorio(forma) ? [...TERRITORIOS] : [UNICA]).map(territorio => ({ categoria, territorio })));
+  const motivo = `No aplica (no se cobra)${motivoLimpio(input.motivo) ? ': ' + motivoLimpio(input.motivo) : ''}`;
+  const todas = await getTarifario();
+  const delTipo = todas.filter(t => t.activo && nitComparable(t.nit) === nit && canonTipoPrueba(t.tipoPrueba) === tipoPrueba);
+  const porMarcar = delTipo.filter(t => !t.noAplica);
+  if (porMarcar.length) {
+    const error = await actualizarFilas(sb, porMarcar.map(t => t.id), { no_aplica: true, monto: 0, aprobado_por: null, aprobado_en: null }, actor, motivo);
+    if (error) return { ok: false, error };
+  }
+  const razon = normalizarTexto(input.razonSocial) || todas.find(t => nitComparable(t.nit) === nit)?.razonSocial || '';
+  let creadas = 0;
+  for (const c of celdas) {
+    const e = llaveEfectiva({ tipoPrueba, categoria: c.categoria, territorio: c.territorio });
+    if (delTipo.some(t => llaveEfectiva(t).categoria === e.categoria && llaveEfectiva(t).territorio === e.territorio)) continue;
+    const r = await insertarFila(sb, { nit, razon_social: razon || null, tipo_prueba: tipoPrueba, categoria: e.categoria, territorio: e.territorio, monto: 0, anio: String(new Date().getFullYear()), activo: true, no_aplica: true }, actor, motivo);
+    if ('error' in r) { if (/uq_tarifario_llave/.test(r.error)) continue; return { ok: false, error: r.error }; }   // la llave exacta existe inactiva: no se pisa
+    creadas++;
+  }
+  return { ok: true, marcadas: porMarcar.length, creadas };
 }
 
 /** Desactiva (nunca se borra: queda el histórico) o reactiva. Al reactivar se avisa si la llave ya está ocupada. */

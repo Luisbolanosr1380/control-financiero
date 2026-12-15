@@ -37,6 +37,8 @@ const E2E = ['cambiar-nit', 'cobranza', 'cobranza-recordatorios', 'detalle-digit
 /** Escriben solo en un modo. `niega`: invocaciones que tienen que terminar con código 2. `guarda`: lo que tiene que decir el código. */
 const MIXTOS: Record<string, { niega: string[][]; guarda: RegExp; nota: string }> = {
   'validate-precio-especial.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\(/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
+  'validate-anular-libera.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\('validate-anular-libera\.ts'\)/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
+  'validate-no-aplica.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\(/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
   'validate-meta.ts': { niega: [['golden'], ['GOLDEN'], ['prod']], guarda: /cargarEnvHit\('validate-meta\.ts'\)/, nota: 'sin argumento es puro; local es un Postgres en memoria; hit escribe en HIT' },
   'validate-meta-resumen.ts': { niega: [['golden'], ['GOLDEN'], ['prod']], guarda: /cargarEnvHit\('validate-meta-resumen\.ts'\)/, nota: 'sin argumento es puro; local es un Postgres en memoria; hit escribe en HIT' },
   'validate-intermediarios.ts': { niega: [['prod'], ['hti']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\('validate-intermediarios\.ts'\);\nelse if \(BASE === 'golden'\)/, nota: 'local es un Postgres en memoria; hit escribe en HIT (parte D); golden es solo lectura (parte G)' },
@@ -49,7 +51,7 @@ const MIXTOS: Record<string, { niega: string[][]; guarda: RegExp; nota: string }
 const SOLO_LECTURA = new Set([
   'audit-facturas.ts', 'audit-planilla.ts', 'diff-datasource.ts', 'dryrun-cobro-por-prueba.ts', 'dryrun-fecha-resultado.ts',
   'e2e-detalle-overflow.ts', 'e2e-en-proceso.ts', 'e2e-facturas-buscar.ts', 'e2e-identificar-retencion.ts', 'e2e-mapa-precios.ts', 'e2e-produccion-mensual.ts', 'e2e-tarifario-lista.ts',
-  'medir-en-proceso.ts', 'medir-facturacion-seguimiento.ts', 'medir-identificar-retencion.ts', 'medir-meta.ts', 'medir-paquete-varios-nit.ts', 'medir-precio-especial.ts', 'medir-recordatorios.ts',
+  'medir-anular-libera.ts', 'medir-en-proceso.ts', 'medir-facturacion-seguimiento.ts', 'medir-identificar-retencion.ts', 'medir-meta.ts', 'medir-paquete-varios-nit.ts', 'medir-precio-especial.ts', 'medir-recordatorios.ts',
   'smoke-render.ts', 'validate-en-proceso.ts', 'validate-frontera-cliente.ts', 'validate-honorarios.ts', 'validate-lecturas-paginadas.ts', 'validate-permisos.ts',
   '_solo-hit.ts', 'validate-guarda-solo-hit.ts',
 ]);

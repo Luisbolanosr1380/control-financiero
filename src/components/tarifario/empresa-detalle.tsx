@@ -38,9 +38,10 @@ export function EmpresaDetalle({ nit, tarifas, antiguedad, umbralMeses, paquetes
   const [busy, setBusy] = useState(false);
   const activas = tarifas.filter(t => t.activo);
   const razonSocial = tarifas.find(t => t.razonSocial)?.razonSocial ?? '';
-  const sinTarifa = activas.filter(t => esSinTarifa(t.monto)).length;
+  const sinTarifa = activas.filter(t => !t.noAplica && esSinTarifa(t.monto)).length;
+  const noAplican = activas.filter(t => t.noAplica).length;   // 045
   const aprobables = aprobablesDe(tarifas);
-  const aprobadas = activas.length - sinTarifa - aprobables.length;
+  const aprobadas = activas.length - sinTarifa - aprobables.length - noAplican;
   const sem = semaforoDe({ pendientes: aprobables.length, sinTarifa });
   const conPrecio = activas.filter(t => !esSinTarifa(t.monto)).map(t => antiguedad[t.id]).filter((a): a is AntiguedadPrecio => !!a);
   const estancadas = conPrecio.filter(a => a.estancada).length;

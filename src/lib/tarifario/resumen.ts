@@ -97,6 +97,7 @@ export function resumenPorEmpresa(tarifas: readonly Tarifa[], antiguedad: Readon
     if (!e) { e = { nit: t.nit, razonSocial: t.razonSocial, activas: 0, pendientes: 0, sinTarifa: 0, aprobadas: 0, semaforo: 'verde', estancadas: 0, precioDesde: null, nombre: '', sinCliente: true, nombres: [], _ant: [] }; porNit.set(t.nit, e); }
     if (!e.razonSocial && t.razonSocial) e.razonSocial = t.razonSocial;
     e.activas++;
+    if (t.noAplica) continue;   // 045: «no aplica» es una decisión tomada: ni sin tarifa ni pendiente de aprobar
     if (esSinTarifa(t.monto)) e.sinTarifa++;
     else {
       if (t.aprobadoEn) e.aprobadas++; else e.pendientes++;

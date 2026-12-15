@@ -13,6 +13,7 @@ import {
 } from '@/lib/db/facturacion-agenda';
 import { aplicarSugerenciasPagador, asignarPagador, confirmarPrefijo, marcarIntermediario, quitarIntermediario, quitarPagador, sugerenciasPrefijo, type IntermediarioResult, type PagadorResult, type PrefijoSugerido } from '@/lib/db/intermediarios-acciones';
 import { getIntermediarios } from '@/lib/db/intermediarios';
+import { deshacerNoAplicaPrueba, marcarNoAplicaPrueba, type NoAplicaInput, type NoAplicaResult } from '@/lib/db/no-aplica-acciones';
 
 function revalidar() {
   revalidatePath('/por-facturar', 'layout');
@@ -245,6 +246,32 @@ export async function ajustarPrecioPruebaAction(componenteId: string, input: Aju
   const permiso = await autorizar('facturar_agenda');
   if (!permiso.ok) return { ok: false, error: permiso.error };
   const r = await ajustarPrecioPrueba(componenteId, { monto: input?.monto ?? null, base: input?.base, motivo: input?.motivo, motivoCliente: input?.motivoCliente ?? null }, permiso.email);
+  if (r.ok) revalidatePath('/por-facturar', 'layout');
+  return r;
+}
+
+// ── 045 · «No aplica» ───────────────────────────────────────────────────────
+
+/**
+ * 045: una prueba que la Agenda da por cobrable pero que el cliente no paga → «No aplica» (motivo obligatorio).
+ * Permiso facturar_agenda (admin y contador), el mismo que aprueba montos en Por facturar. Con `todoElCliente` se crea
+ * la regla en el tarifario, así que además exige 'catalogos' (el permiso que edita el tarifario).
+ */
+export async function marcarNoAplicaAction(componenteId: string, input: NoAplicaInput): Promise<NoAplicaResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const todoElCliente = input?.todoElCliente === true;
+  if (todoElCliente) { const cat = await autorizar('catalogos'); if (!cat.ok) return { ok: false, error: `Aplicarlo a todo el cliente cambia el tarifario: ${cat.error}` }; }
+  const r = await marcarNoAplicaPrueba(componenteId, { motivo: String(input?.motivo ?? ''), todoElCliente }, permiso.email);
+  if (r.ok) { revalidatePath('/por-facturar', 'layout'); if (r.nivel === 'cliente') revalidatePath('/tarifario', 'layout'); }
+  return r;
+}
+
+/** 045: deshace el «No aplica» de una prueba (no borra la marca: queda quién y cuándo la revirtió). */
+export async function deshacerNoAplicaAction(componenteId: string): Promise<NoAplicaResult> {
+  const permiso = await autorizar('facturar_agenda');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  const r = await deshacerNoAplicaPrueba(componenteId, permiso.email);
   if (r.ok) revalidatePath('/por-facturar', 'layout');
   return r;
 }

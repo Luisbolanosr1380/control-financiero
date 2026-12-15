@@ -15,7 +15,7 @@
  */
 import { esSinTarifa } from './canon';
 
-export type AccionHistorial = 'alta' | 'cambio_precio' | 'aprobacion' | 'desactivacion' | 'reactivacion';
+export type AccionHistorial = 'alta' | 'cambio_precio' | 'aprobacion' | 'desactivacion' | 'reactivacion' | /** 045 */ 'no_aplica' | 'vuelve_a_cobrar';
 
 export interface HistorialTarifa {
   id: string;
@@ -64,6 +64,8 @@ export const ETIQUETAS_ACCION: Record<AccionHistorial, string> = {
   aprobacion: 'Aprobación',
   desactivacion: 'Desactivación',
   reactivacion: 'Reactivación',
+  no_aplica: 'No aplica (no se cobra)',
+  vuelve_a_cobrar: 'Vuelve a cobrarse',
 };
 
 /** Último cambio de precio por tarifa (ISO), desde la bitácora. */
