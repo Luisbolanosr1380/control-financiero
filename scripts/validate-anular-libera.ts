@@ -18,32 +18,20 @@
  *      npx tsx --conditions=react-server scripts/validate-anular-libera.ts hit [--solo-limpiar | --sin-hit]
  *        (--conditions=react-server: la parte D importa la capa de datos, que es 'server-only')
  *
- * GUARDA DE GOLDEN: este validador ESCRIBE. Solo corre con `hit` o `local` EXPLÍCITO (sin argumento no corre), solo carga
- * .env.hit.vercel y se niega si la base apuntada es la de .env.local (Golden).
+ * GUARDA DE GOLDEN: este validador ESCRIBE. Solo corre con `hit` o `local` EXPLÍCITO (sin argumento no corre); con `hit`
+ * las credenciales entran por la guarda común (scripts/_solo-hit.ts), que se niega si apuntan a Golden.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { cargarEnvHit } from './_solo-hit';
 
 const BASE = (process.argv[2] ?? '').toLowerCase();
 if (BASE !== 'hit' && BASE !== 'local') { console.error('Este validador siembra y borra datos: pasá `hit` o `local` explícito. Nunca corre contra Golden.'); process.exit(2); }
 const SOLO_LIMPIAR = process.argv.includes('--solo-limpiar'), SIN_HIT = process.argv.includes('--sin-hit');
-const leerEnv = (archivo: string): Record<string, string> => {
-  const out: Record<string, string> = {};
-  let texto = ''; try { texto = fs.readFileSync(path.join(process.cwd(), archivo), 'utf8'); } catch { return out; }
-  for (const line of texto.split('\n')) { const t = line.trim(); if (!t || t.startsWith('#') || !t.includes('=')) continue; const [k, ...r] = t.split('='); out[k.trim()] = r.join('=').trim().replace(/^"|"$/g, ''); }
-  return out;
-};
-if (BASE === 'hit') {
-  const hit = leerEnv('.env.hit.vercel'), golden = leerEnv('.env.local');
-  const url = (e: Record<string, string>) => String(e.NEXT_PUBLIC_SUPABASE_URL ?? e.SUPABASE_URL ?? '').trim().replace(/\/$/, '');
-  if (!url(hit)) { console.error('No se encontró la URL de Supabase en .env.hit.vercel.'); process.exit(2); }
-  if (url(golden) && url(hit) === url(golden)) { console.error('GUARDA DE GOLDEN: .env.hit.vercel apunta a la misma base que .env.local. No se corre.'); process.exit(2); }
-  for (const k of Object.keys(process.env)) if (/SUPABASE/.test(k)) delete process.env[k];   // nada heredado del shell
-  Object.assign(process.env, hit);
-}
+if (BASE === 'hit') cargarEnvHit('validate-anular-libera.ts');   // solo HIT (scripts/_solo-hit.ts): credenciales de .env.hit.vercel y se niega si apuntan a Golden
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log(`  🟢 ${m}`); } else { fail++; console.log(`  🔴 ${m}`); } };
 const rd = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');

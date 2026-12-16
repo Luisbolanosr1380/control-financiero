@@ -37,7 +37,8 @@ export function TarifarioClient({ disponible, tarifas, empresas, historialDispon
   const kpis = {
     empresas: empresas.length,
     tarifas: activas.length,
-    sinTarifa: activas.filter(t => esSinTarifa(t.monto)).length,
+    sinTarifa: activas.filter(t => !t.noAplica && esSinTarifa(t.monto)).length,
+    noAplica: activas.filter(t => t.noAplica).length,   // 045
     pendientes: activas.filter(t => !t.aprobadoEn && !esSinTarifa(t.monto)).length,
     duplicadas: tarifasDuplicadas(tarifas).size,
     conAccion: empresas.filter(e => e.semaforo !== 'verde').length,
@@ -72,7 +73,7 @@ export function TarifarioClient({ disponible, tarifas, empresas, historialDispon
 
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(6, 1fr)', marginBottom: 14 }}>
         <div className="kpi"><div className="kpi-label">Empresas</div><div className="kpi-value">{kpis.empresas}</div><div className="kpi-delta"><span className="vs">{kpis.conAccion} requieren acción</span></div></div>
-        <div className="kpi"><div className="kpi-label">Tarifas activas</div><div className="kpi-value">{kpis.tarifas}</div><div className="kpi-delta"><span className="vs">{kpis.tarifas - kpis.pendientes - kpis.sinTarifa} aprobadas</span></div></div>
+        <div className="kpi"><div className="kpi-label">Tarifas activas</div><div className="kpi-value">{kpis.tarifas}</div><div className="kpi-delta"><span className="vs">{kpis.tarifas - kpis.pendientes - kpis.sinTarifa - kpis.noAplica} aprobadas{kpis.noAplica ? ` · ${kpis.noAplica} no aplica` : ''}</span></div></div>
         <div className="kpi"><div className="kpi-label">Pendientes de aprobación</div><div className="kpi-value" style={{ color: kpis.pendientes ? 'var(--burnt, #b5651d)' : undefined }}>{kpis.pendientes}</div><div className="kpi-delta"><span className="vs">con monto, sin aprobar</span></div></div>
         <div className="kpi"><div className="kpi-label">Sin tarifa (Q0)</div><div className="kpi-value" style={{ color: kpis.sinTarifa ? 'var(--wine)' : undefined }}>{kpis.sinTarifa}</div><div className="kpi-delta"><span className="vs">no es gratis: falta pactar</span></div></div>
         <div className="kpi"><div className="kpi-label">Combinaciones repetidas</div><div className="kpi-value" style={{ color: kpis.duplicadas ? 'var(--wine)' : undefined }}>{kpis.duplicadas}</div><div className="kpi-delta"><span className="vs">misma llave, distinta grafía</span></div></div>
@@ -105,7 +106,7 @@ function Simulador() {
     catch (e) { toast.error(e instanceof Error ? e.message : 'Error'); }
     finally { setBusy(false); }
   };
-  const color = res?.estado === 'ok' ? 'var(--olive)' : res?.estado === 'sin_tarifa' || res?.estado === 'ambigua' ? 'var(--burnt, #b5651d)' : 'var(--wine)';
+  const color = res?.estado === 'ok' ? 'var(--olive)' : res?.estado === 'no_aplica' ? 'var(--ink-3)' : res?.estado === 'sin_tarifa' || res?.estado === 'ambigua' ? 'var(--burnt, #b5651d)' : 'var(--wine)';
   return (
     <div className="card" style={{ marginBottom: 12 }}>
       <div className="card-head"><div className="card-title">Probar un precio (como lo resolvería un expediente de la Agenda)</div></div>
@@ -126,6 +127,7 @@ function Simulador() {
             {res.avisos.filter(a => !/no está aprobada/.test(a)).map(a => <div key={a} style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 2 }}>· {a}</div>)}
           </>}
           {res.estado === 'sin_tarifa' && <><strong>Sin tarifa definida.</strong> {res.mensaje}</>}
+          {res.estado === 'no_aplica' && <span data-resultado="no_aplica"><strong>No aplica: no se cobra.</strong> {res.mensaje}</span>}
           {res.estado === 'ambigua' && <><strong>Ambigua.</strong> {res.mensaje}</>}
           {res.estado === 'no_encontrada' && <><strong>No encontrada.</strong> {res.mensaje}</>}
           {res.estado === 'cliente_no_identificado' && <><strong>Cliente no identificado.</strong> {res.mensaje}</>}

@@ -50,7 +50,8 @@ export interface ExpedienteAgenda {
   actualizadoEn?: string | null;
 }
 
-export type EstadoTarifa = 'resuelta' | 'sin_tarifa' | 'cliente_sin_mapear' | 'excluido_psicometrica' | 'excluido_no_factura';
+/** 045: 'no_aplica' = acordado que NO se cobra (regla del tarifario o marca por prueba). No es 'sin_tarifa' (falta pactar el precio) ni Q0. */
+export type EstadoTarifa = 'resuelta' | 'sin_tarifa' | 'cliente_sin_mapear' | 'excluido_psicometrica' | 'excluido_no_factura' | 'no_aplica';
 /** Estados que nunca entran a la cola ni se cotizan: solo se cuentan. */
 export const ESTADOS_EXCLUIDOS: readonly EstadoTarifa[] = ['excluido_psicometrica', 'excluido_no_factura'];
 export type WritebackEstado = 'omitido' | 'pendiente' | 'confirmado' | 'conflicto' | 'error' | 'parcial';
@@ -61,6 +62,7 @@ export const ETIQUETA_ESTADO_TARIFA: Record<EstadoTarifa, string> = {
   cliente_sin_mapear: 'Cliente sin mapear',
   excluido_psicometrica: 'Psicométricas (trato aparte)',
   excluido_no_factura: 'No se factura (interno / no aplica)',
+  no_aplica: 'No aplica (no se cobra)',
 };
 
 export const ETIQUETA_WRITEBACK: Record<WritebackEstado, string> = {

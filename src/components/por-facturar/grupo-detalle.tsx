@@ -30,6 +30,7 @@ import { SIN_SOLICITANTE, etiquetaCategoria, etiquetaServicio, etiquetaSolicitan
 import { ETIQUETA_CASO, estimacionEnProceso, marcaEstimado, motivoSinTarifa, pruebasEnProceso, resumirEnProceso, totalEnProceso, EN_PROCESO_CONFIG } from '@/lib/facturacion-agenda/en-proceso';
 import { ETIQUETA_ESTADO_TARIFA, ETIQUETA_WRITEBACK, montoEfectivo, tienePrecioEspecial, type ExpedienteLocal, type PruebaLocal, type WritebackEstado } from '@/lib/facturacion-agenda/tipos';
 import { PrecioEspecialBoton, PrecioEspecialDialogo, PrecioEspecialMonto } from './precio-especial';
+import { NoAplicaBoton, NoAplicaDialogo, NoAplicaPill } from './no-aplica';
 import type { GrupoDetalle } from '@/lib/db/facturacion-agenda';
 import { ReintentarWritebackButton } from './reintentar-writeback-button';
 import { GenerarTarifas } from '@/components/tarifario/generar-tarifas';
@@ -71,6 +72,8 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
   const [dirigidoA, setDirigidoA] = useState('');
   // 037: precio especial de una prueba (lápiz de la línea)
   const [ajustando, setAjustando] = useState<{ e: ExpedienteLocal; p: PruebaLocal } | null>(null);
+  /** 045: prueba para la que se abre el modal «No aplica». */
+  const [noAplicando, setNoAplicando] = useState<{ e: ExpedienteLocal; p: PruebaLocal } | null>(null);
   const spRef = useRef(searchParams.toString());
   useEffect(() => { spRef.current = searchParams.toString(); }, [searchParams]);
   const filtrosLista = useMemo(() => ({ ...fp, mes: mes || undefined, mesResultado: mesResultado || undefined, cobro, soloListos }), [fp, mes, mesResultado, cobro, soloListos]);
@@ -247,7 +250,7 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
                 const quienPaga = formaA ? <QuienPagaCelda idExterno={e.idExterno} nombre={e.persona} pagador={datos.pagadores?.[e.idExterno]} sugerido={sugId ? clientePorId.get(sugId) : undefined} bloqueado={!!e.facturaId || e.eliminado || e.estadoTarifa.startsWith('excluido') || e.pruebas.some(x => !!x.facturaId || !!x.detalleId)} puede={puedeFacturar} onElegir={() => setEligiendo(e)} /> : undefined;
                 const via = formaA ? undefined : datos.via?.[e.empresaIdExterno];
                 if (!pruebas.length) return [<FilaExpediente key={e.idExterno} e={e} p={null} primera puede={puedeSeleccionar} sel={false} onToggle={() => undefined} quienPaga={quienPaga} conQuienPaga={formaA} via={via} />];
-                return pruebas.map((p, i) => <FilaExpediente key={p.id} e={e} p={p} primera={i === 0} puede={puedeSeleccionar} sel={sel.has(p.id)} onToggle={() => toggle(p.id)} onPrecio={formaA ? undefined : () => setAjustando({ e, p })} quienPaga={i === 0 ? quienPaga : undefined} conQuienPaga={formaA} via={via} />);
+                return pruebas.map((p, i) => <FilaExpediente key={p.id} e={e} p={p} primera={i === 0} puede={puedeSeleccionar} sel={sel.has(p.id)} onToggle={() => toggle(p.id)} onPrecio={formaA ? undefined : () => setAjustando({ e, p })} onNoAplica={puedeFacturar ? () => setNoAplicando({ e, p }) : undefined} onRefrescar={() => router.refresh()} quienPaga={i === 0 ? quienPaga : undefined} conQuienPaga={formaA} via={via} />);
               })}
             </tbody>
           </table>
@@ -274,6 +277,13 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
           sugerido={datos.sugerenciasPagador?.[eligiendo.idExterno] ? clientePorId.get(datos.sugerenciasPagador[eligiendo.idExterno]) : undefined}
           actual={datos.pagadores?.[eligiendo.idExterno]}
           onClose={() => setEligiendo(null)} onHecho={() => { setEligiendo(null); router.refresh(); }}
+        />
+      )}
+      {noAplicando && (
+        <NoAplicaDialogo
+          prueba={{ componenteId: noAplicando.p.id, persona: noAplicando.e.persona || noAplicando.e.idExterno, servicio: resultadoLegible(noAplicando.p.servicio, noAplicando.p.estadoPrueba), cliente: datos.nombre || noAplicando.e.empresaNombreExterno || 'este cliente', puedeTodoElCliente: puede('catalogos') && !!noAplicando.e.nitResuelto }}
+          onClose={() => setNoAplicando(null)}
+          onHecho={() => { setNoAplicando(null); router.refresh(); }}
         />
       )}
       {ajustando && (
@@ -309,7 +319,7 @@ function ServicioCell({ e }: { e: ExpedienteLocal }) {
   );
 }
 
-function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, quienPaga, conQuienPaga = false, via }: { e: ExpedienteLocal; p: PruebaLocal | null; primera: boolean; puede: boolean; sel: boolean; onToggle: () => void; /** 037: abre el modal «Precio especial» de la prueba */ onPrecio?: () => void; /** 040: celda «Quién paga» (solo en una empresa de forma A) */ quienPaga?: React.ReactNode; conQuienPaga?: boolean; /** 040: intermediario que trajo el expediente */ via?: string }) {
+function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoAplica, onRefrescar, quienPaga, conQuienPaga = false, via }: { e: ExpedienteLocal; p: PruebaLocal | null; primera: boolean; puede: boolean; sel: boolean; onToggle: () => void; /** 037: abre el modal «Precio especial» de la prueba */ onPrecio?: () => void; /** 045: abre el modal «No aplica» (undefined = sin permiso) */ onNoAplica?: () => void; /** 045: tras «Deshacer» */ onRefrescar?: () => void; /** 040: celda «Quién paga» (solo en una empresa de forma A) */ quienPaga?: React.ReactNode; conQuienPaga?: boolean; /** 040: intermediario que trajo el expediente */ via?: string }) {
   const esFacturable = p ? pruebaEnCola(p, e) && conPrecioEfectivo(p) : facturable(e);
   const cubierta = p?.cubiertaPor ?? null;   // 034: cubierta por un paquete prepagado: sin checkbox, en gris, fuera de los totales
   const estadoCobro = [e.statusCobroExterno, e.estatusPagoExterno].filter(Boolean).join(' · ') || 'sin estado';
@@ -318,6 +328,10 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, quienPa
   const icono = cobrada ? '✅' : cubierta ? '📦' : p ? (enColaP ? '🟡' : ICONO_SITUACION[p.situacion]) : '';
   const etiqueta = cobrada ? `cobrada · factura ${p!.noFactura ?? ''}` : cubierta ? `cubierta por ${cubierta.correlativo}` : p ? (p.situacion === 'cobra' ? (enColaP ? 'por cobrar' : 'con resultado · fuera de la cola') : ETIQUETA_SITUACION[p.situacion].toLowerCase()) : '';
   const atenuada = p ? (!enColaP && !cobrada) : (!enCola(e) && !e.facturaId);
+  // 045: «No aplica» = decisión comercial de no cobrar (regla del tarifario si trae tarifarioId; si no, marca de esta prueba).
+  const noAplica = !!p && p.estadoTarifa === 'no_aplica';
+  // El botón va en las filas en cola (sin factura, sin detalle, sin paquete) que siguen en «Falta tarifa» o con la tarifa sin aprobar.
+  const puedeNoAplica = !!p && !!onNoAplica && enColaP && (p.estadoTarifa === 'sin_tarifa' || (p.estadoTarifa === 'resuelta' && p.aprobada === false));
   const cat = p ? p.categoria : e.categoriaCanon, ter = p ? p.territorio : e.territorioResuelto;
   return (
     <tr data-expediente={e.idExterno} data-prueba={p?.id ?? ''} data-situacion={p ? (cobrada ? 'cobrada' : cubierta ? 'cubierta' : enColaP ? 'en_cola' : p.situacion) : ''} data-cubierta-por={cubierta?.correlativo ?? ''} style={{ opacity: atenuada ? 0.65 : 1 }}>
@@ -334,7 +348,7 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, quienPa
       <td className="col-servicio">
         {p ? <>
           <div data-servicio={p.servicio}>{icono} {p.servicio === 'FEE VISITA SOCIO CANCELADO' ? resultadoLegible(p.servicio, p.estadoPrueba) : p.servicio}</div>
-          <div className="cell-mute" style={{ fontSize: 11 }} title={p.motivo}>{etiqueta}{p.estadoPrueba ? ` · ${p.estadoPrueba}` : ''}</div>
+          <div className="cell-mute" style={{ fontSize: 11 }} title={p.motivo}>{noAplica ? 'no se cobra · no aplica tarifa' : <>{etiqueta}{p.estadoPrueba ? ` · ${p.estadoPrueba}` : ''}</>}</div>
           {cubierta && <Link href={`/tarifario/paquetes/${cubierta.paqueteId}`} className="badge badge-mute" style={{ fontSize: 10, textDecoration: 'none' }} data-etiqueta-cubierta={cubierta.correlativo} title={`Pagada por adelantado con el paquete ${cubierta.correlativo}${cubierta.noFactura ? ` (factura ${cubierta.noFactura})` : ''}: no se vuelve a facturar`}>Cubierta por {cubierta.correlativo}</Link>}
           {p.diferidaHasta && diferidaVigente(p.diferidaHasta, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })) && <span className="badge badge-warn" style={{ fontSize: 10 }} data-diferida={p.diferidaHasta} title="El cliente pidió cobrarla el próximo mes (quedó fuera de un detalle); sigue en la cola">Diferida a {etiquetaMes(p.diferidaHasta.slice(0, 7))}</span>}
           {primera && esMitadDeCompleto(e) && <div className="cell-mute" style={{ fontSize: 11 }} title="La Agenda parte un completo en dos expedientes: esta fila cobra solo su prueba; la otra mitad es su propia fila.">COMPLETO · mitad</div>}
@@ -352,9 +366,10 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, quienPa
       <td className="num col-precio">
         {p
           ? (p.estadoTarifa === 'resuelta' && p.montoCalculado !== null
-              ? <span className="cell-strong" title={p.detalleTarifa || undefined}>{tienePrecioEspecial(p) ? <PrecioEspecialMonto tarifa={p.montoCalculado} nuevo={montoEfectivo(p) ?? 0} motivo={p.ajusteMotivo ?? ''} cliente={!!p.ajusteMotivoCliente} /> : Q(p.montoCalculado)}{puede && onPrecio && p.situacion === 'cobra' && !p.facturaId && !p.cubiertaPor && !p.detalleId && p.montoCalculado > 0 && <PrecioEspecialBoton onClick={onPrecio} tiene={tienePrecioEspecial(p)} />}{p.aprobada === false && <span className="badge badge-warn" style={{ fontSize: 9, marginLeft: 4 }} title="La tarifa no está aprobada en el tarifario">no aprobada</span>}</span>
+              ? <span className="cell-strong" title={p.detalleTarifa || undefined}>{tienePrecioEspecial(p) ? <PrecioEspecialMonto tarifa={p.montoCalculado} nuevo={montoEfectivo(p) ?? 0} motivo={p.ajusteMotivo ?? ''} cliente={!!p.ajusteMotivoCliente} /> : Q(p.montoCalculado)}{puede && onPrecio && p.situacion === 'cobra' && !p.facturaId && !p.cubiertaPor && !p.detalleId && p.montoCalculado > 0 && <PrecioEspecialBoton onClick={onPrecio} tiene={tienePrecioEspecial(p)} />}{p.aprobada === false && <span className="badge badge-warn" style={{ fontSize: 9, marginLeft: 4 }} title="La tarifa no está aprobada en el tarifario">no aprobada</span>}{p.aprobada === false && puedeNoAplica && <NoAplicaBoton onClick={onNoAplica!} />}</span>
               : p.situacion === 'cobra'
-                ? (() => { const m = p.estadoTarifa === 'sin_tarifa' ? motivoSinTarifa(p) : null; return <span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} data-motivo={m?.clave} title={p.detalleTarifa || undefined}>{conQuienPaga && p.estadoTarifa === 'cliente_sin_mapear' ? 'Falta quién paga' : m ? m.etiqueta : ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>; })()
+                ? (() => { const m = p.estadoTarifa === 'sin_tarifa' ? motivoSinTarifa(p) : null; return <><span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} data-motivo={m?.clave} title={p.detalleTarifa || undefined}>{conQuienPaga && p.estadoTarifa === 'cliente_sin_mapear' ? 'Falta quién paga' : m ? m.etiqueta : ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>{puedeNoAplica && <NoAplicaBoton onClick={onNoAplica!} />}</>; })()
+                : noAplica ? <NoAplicaPill componenteId={p.id} motivo={p.motivo} porTarifario={!!p.tarifarioId} puede={!!onNoAplica && !p.facturaId && !p.detalleId} onHecho={() => onRefrescar?.()} />
                 : (() => { const m = p.situacion === 'pendiente' ? motivoSinTarifa(p) : null; return m ? <span className={'badge ' + (m.clave === 'en_proceso' ? 'badge-mute' : m.clave === 'falta_tarifa' ? 'badge-warn' : 'badge-wine')} style={{ fontSize: 10 }} data-motivo={m.clave} title={m.clave === 'en_proceso' ? `${m.etiqueta}. ${p.detalleTarifa}` : p.detalleTarifa || undefined}>{m.clave === 'falta_pagador' && conQuienPaga ? 'Falta quién paga' : m.clave === 'en_proceso' ? 'En proceso' : m.etiqueta}</span> : <span className="cell-mute" title={p.motivo}>—</span>; })())
           : (e.estadoTarifa === 'resuelta' && e.montoCalculado !== null
               ? <span className="cell-strong" title={e.detalleTarifa || undefined}>{Q(e.montoCalculado)}</span>

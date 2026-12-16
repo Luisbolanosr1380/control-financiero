@@ -29,6 +29,9 @@ export function TarifaForm({ onClose, tarifas, inicial }: Props) {
   const [categoria, setCategoria] = useState<string>('PRE EMPLEO');
   const [territorios, setTerritorios] = useState<string[]>(['METROPOLITANA', 'DEPARTAMENTAL']);
   const [monto, setMonto] = useState('');
+  // 045: «No se cobra (no aplica)»: acordado que este servicio no se le cobra al cliente. No es Q0 (sin tarifa definida).
+  const [noAplica, setNoAplica] = useState(false);
+  const [motivoNoAplica, setMotivoNoAplica] = useState('');
   const [anio, setAnio] = useState(String(new Date().getFullYear()));
   const [loading, setLoading] = useState(false);
   const [duplicado, setDuplicado] = useState<{ id: string; descripcion: string } | null>(null);
@@ -47,7 +50,7 @@ export function TarifaForm({ onClose, tarifas, inicial }: Props) {
   const categoriaEf = usaCategoria(forma) ? categoria : UNICA;
   const territoriosEf = usaTerritorio(forma) ? territorios : [UNICA];
   const montoNum = Number(String(monto).replace(/,/g, ''));
-  const valido = nitComparable(nit).length > 0 && tipoFinal.trim().length > 0 && categoriaEf.trim().length > 0 && territoriosEf.length > 0 && monto.trim() !== '' && Number.isFinite(montoNum) && montoNum >= 0;
+  const valido = nitComparable(nit).length > 0 && tipoFinal.trim().length > 0 && categoriaEf.trim().length > 0 && territoriosEf.length > 0 && (noAplica || (monto.trim() !== '' && Number.isFinite(montoNum) && montoNum >= 0));
 
   // Razón social: la sugiere el tarifario si el NIT ya tiene tarifas.
   const sugerirRazon = () => {
@@ -73,12 +76,13 @@ export function TarifaForm({ onClose, tarifas, inicial }: Props) {
     try {
       let creadas = 0;
       for (const ter of territoriosEf) {
-        const r = await crearTarifaAction({ nit, razonSocial: razonSocial || undefined, tipoPrueba: tipoFinal, categoria: categoriaEf, territorio: ter, monto: montoNum, anio, confirmarDuplicado });
+        const r = await crearTarifaAction({ nit, razonSocial: razonSocial || undefined, tipoPrueba: tipoFinal, categoria: categoriaEf, territorio: ter, monto: noAplica ? 0 : montoNum, anio, confirmarDuplicado, noAplica, motivo: noAplica ? motivoNoAplica.trim() || undefined : undefined });
         if (r.ok) { creadas++; continue; }
         if (r.duplicado) { setDuplicado(r.duplicado); setConfirmar({ descripcion: r.duplicado.descripcion }); if (creadas) router.refresh(); return; }
         toast.error(r.error); if (creadas) router.refresh(); return;
       }
-      toast.success(creadas === 1 ? `Tarifa creada: ${canonTipoPrueba(tipoFinal)}${usaCategoria(forma) ? ` · ${canonCategoria(categoria)}` : ''}${forma === 'unico' ? ' · precio único' : forma === 'categoria' ? ' · sin territorio' : ''} · Q${montoNum.toFixed(2)}${montoNum === 0 ? ' (sin tarifa definida)' : ''}` : `${creadas} tarifas creadas (${territoriosEf.map(canonTerritorio).join(' y ')}).`);
+      if (noAplica) toast.success(`Regla creada: ${canonTipoPrueba(tipoFinal)} no se le cobra a este cliente (No aplica)${creadas > 1 ? ` · ${creadas} filas` : ''}`);
+      else toast.success(creadas === 1 ? `Tarifa creada: ${canonTipoPrueba(tipoFinal)}${usaCategoria(forma) ? ` · ${canonCategoria(categoria)}` : ''}${forma === 'unico' ? ' · precio único' : forma === 'categoria' ? ' · sin territorio' : ''} · Q${montoNum.toFixed(2)}${montoNum === 0 ? ' (sin tarifa definida)' : ''}` : `${creadas} tarifas creadas (${territoriosEf.map(canonTerritorio).join(' y ')}).`);
       onClose(); router.refresh();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Error de red'); }
     finally { setLoading(false); }
@@ -137,12 +141,25 @@ export function TarifaForm({ onClose, tarifas, inicial }: Props) {
                 </div>
               </div>
             )}
-            <div className="field" style={{ margin: 0 }}>
-              <label className="label" htmlFor="tf-monto">Monto sin IVA (Q) *</label>
-              <input id="tf-monto" type="text" inputMode="decimal" className="input num" placeholder="0.00" value={monto} onChange={e => setMonto(e.target.value)} disabled={loading} />
-              {monto.trim() !== '' && Number.isFinite(montoNum) && montoNum === 0 && <div role="status" style={{ marginTop: 4, fontSize: 11.5, color: 'var(--burnt, #b5651d)' }}>Q0 se guarda como <strong>sin tarifa definida</strong>, no como gratis.</div>}
-              {Number.isFinite(montoNum) && montoNum > 0 && <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--ink-4)' }}>Con IVA: Q{(Math.round(montoNum * 112) / 100).toFixed(2)}</div>}
+            <div className="field" style={{ margin: 0, gridColumn: '1 / -1' }}>
+              <label style={{ display: 'inline-flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer', fontSize: 13 }}>
+                <input type="checkbox" role="switch" aria-checked={noAplica} checked={noAplica} onChange={e => setNoAplica(e.target.checked)} disabled={loading} data-campo="no-aplica" style={{ marginTop: 3 }} />
+                <span>No se cobra (no aplica)<span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-4)' }}>Acordado con el cliente que este servicio no se le cobra. Sus pruebas salen de «Falta tarifa» y de lo por cobrar. No es lo mismo que Q0, que sigue siendo «sin tarifa definida».</span></span>
+              </label>
             </div>
+            {noAplica ? (
+              <div className="field" style={{ margin: 0 }}>
+                <label className="label" htmlFor="tf-motivo-na">Motivo (opcional)</label>
+                <input id="tf-motivo-na" type="text" className="input" placeholder="Ej. no se le cobra el socio cancelado" maxLength={200} value={motivoNoAplica} onChange={e => setMotivoNoAplica(e.target.value)} disabled={loading} data-campo="motivo-no-aplica" />
+              </div>
+            ) : (
+              <div className="field" style={{ margin: 0 }}>
+                <label className="label" htmlFor="tf-monto">Monto sin IVA (Q) *</label>
+                <input id="tf-monto" type="text" inputMode="decimal" className="input num" placeholder="0.00" value={monto} onChange={e => setMonto(e.target.value)} disabled={loading} />
+                {monto.trim() !== '' && Number.isFinite(montoNum) && montoNum === 0 && <div role="status" style={{ marginTop: 4, fontSize: 11.5, color: 'var(--burnt, #b5651d)' }}>Q0 se guarda como <strong>sin tarifa definida</strong>, no como gratis.</div>}
+                {Number.isFinite(montoNum) && montoNum > 0 && <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--ink-4)' }}>Con IVA: Q{(Math.round(montoNum * 112) / 100).toFixed(2)}</div>}
+              </div>
+            )}
             <div className="field" style={{ margin: 0 }}>
               <label className="label" htmlFor="tf-anio">Año</label>
               <input id="tf-anio" type="text" inputMode="numeric" className="input num" value={anio} onChange={e => setAnio(e.target.value)} disabled={loading} />
@@ -165,7 +182,7 @@ export function TarifaForm({ onClose, tarifas, inicial }: Props) {
         ) : (
           <div style={{ padding: '12px 20px', borderTop: '1px solid var(--line-2)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button type="button" className="btn btn-ghost" onClick={onClose} disabled={loading}>Cancelar</button>
-            <button type="button" className="btn btn-primary" onClick={() => void guardar(false)} disabled={loading || !valido}>{loading ? <><I.Refresh size={13} /> Guardando…</> : <><I.Check size={13} /> Guardar tarifa</>}</button>
+            <button type="button" className="btn btn-primary" onClick={() => void guardar(false)} disabled={loading || !valido}>{loading ? <><I.Refresh size={13} /> Guardando…</> : <><I.Check size={13} /> {noAplica ? 'Guardar «No aplica»' : 'Guardar tarifa'}</>}</button>
           </div>
         )}
       </div>

@@ -16,7 +16,7 @@ import { I } from '@/components/common/icons';
 import { usePuede } from '@/components/auth/permisos';
 import { Q } from '@/lib/utils';
 import { csvEscape } from '@/lib/facturacion/reporte-csv';
-import { activarTarifaAction, aprobarTarifaAction, editarTarifaAction, historialTarifaAction } from '@/app/(app)/tarifario/actions';
+import { activarTarifaAction, aprobarTarifaAction, editarTarifaAction, historialTarifaAction, marcarNoAplicaTarifaAction } from '@/app/(app)/tarifario/actions';
 import { CATEGORIAS, TERRITORIOS, TIPOS_PRUEBA, canonCategoria, canonTerritorio, canonTipoPrueba, dimTexto, esSinTarifa, esUnica, formaPrecio } from '@/lib/tarifario/canon';
 import { tarifasDuplicadas, type Tarifa } from '@/lib/tarifario/lookup';
 import { coincideCliente } from '@/lib/clientes/buscar';
@@ -34,7 +34,7 @@ interface Props {
   /** NIT comparable → nombre del cliente activo y sus términos de búsqueda (lista de empresas); sin esto se busca por NIT y razón social. */
   clientesPorNit?: ReadonlyMap<string, { nombre: string; sinCliente: boolean; terminos: readonly string[] }>;
 }
-type Estado = 'activas' | 'pendientes' | 'aprobadas' | 'sin_tarifa' | 'estancadas' | 'duplicadas' | 'inactivas';
+type Estado = 'activas' | 'pendientes' | 'aprobadas' | 'sin_tarifa' | 'no_aplica' | 'estancadas' | 'duplicadas' | 'inactivas';
 
 const fecha = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('es-GT', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 const fechaHora = (iso: string) => new Date(iso).toLocaleString('es-GT', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -54,6 +54,8 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
   const [editando, setEditando] = useState<string | null>(null);
   const [montoEdit, setMontoEdit] = useState('');
   const [motivoEdit, setMotivoEdit] = useState('');
+  /** 045: interruptor «No se cobra (no aplica)» de la fila en edición. */
+  const [noAplicaEdit, setNoAplicaEdit] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [abierto, setAbierto] = useState<string | null>(null);
   const [historial, setHistorial] = useState<Record<string, HistorialTarifa[] | 'cargando'>>({});
@@ -66,7 +68,8 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
   if (estado === 'activas')     filas = filas.filter(t => t.activo);
   if (estado === 'pendientes')  filas = filas.filter(t => t.activo && !t.aprobadoEn && !esSinTarifa(t.monto));
   if (estado === 'aprobadas')   filas = filas.filter(t => t.activo && !!t.aprobadoEn);
-  if (estado === 'sin_tarifa')  filas = filas.filter(t => t.activo && esSinTarifa(t.monto));
+  if (estado === 'sin_tarifa')  filas = filas.filter(t => t.activo && !t.noAplica && esSinTarifa(t.monto));
+  if (estado === 'no_aplica')   filas = filas.filter(t => t.activo && !!t.noAplica);
   if (estado === 'estancadas')  filas = filas.filter(t => t.activo && !!antiguedad[t.id]?.estancada);
   if (estado === 'duplicadas')  filas = filas.filter(t => duplicadas.has(t.id));
   if (estado === 'inactivas')   filas = filas.filter(t => !t.activo);
@@ -87,9 +90,15 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
 
   const guardarMonto = async (t: Tarifa) => {
     const m = Number(montoEdit.replace(/,/g, ''));
-    if (!Number.isFinite(m) || m < 0) { toast.error('Monto inválido.'); return; }
+    if (!noAplicaEdit && (!Number.isFinite(m) || m < 0)) { toast.error('Monto inválido.'); return; }
     setBusyId(t.id);
     try {
+      // 045: el interruptor cambió → «No aplica» se enciende (el monto se guarda en 0) o se apaga (después va el monto, si lo escribieron).
+      if (noAplicaEdit !== !!t.noAplica) {
+        const r = await marcarNoAplicaTarifaAction(t.id, noAplicaEdit, motivoEdit.trim() || undefined);
+        if (!r.ok) { toast.error(r.error); return; }
+        if (noAplicaEdit || !(m > 0)) { toast.success(r.mensaje); setEditando(null); setMotivoEdit(''); invalidarHist(t.id); router.refresh(); return; }
+      } else if (noAplicaEdit) { setEditando(null); return; }
       const r = await editarTarifaAction(t.id, { monto: m, motivo: motivoEdit.trim() || undefined });
       if (r.ok) { toast.success(r.mensaje); setEditando(null); setMotivoEdit(''); invalidarHist(t.id); router.refresh(); } else toast.error(r.error);
     } finally { setBusyId(null); }
@@ -113,7 +122,7 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
     for (const t of filas) {
       const iva = Math.round(t.monto * 12) / 100;
       const a = antiguedad[t.id];
-      L.push([t.nit, t.razonSocial, canonTipoPrueba(t.tipoPrueba), canonCategoria(t.categoria), canonTerritorio(t.territorio), t.monto.toFixed(2), iva.toFixed(2), (t.monto + iva).toFixed(2), t.anio, esSinTarifa(t.monto) ? 'sin tarifa' : t.aprobadoEn ? 'aprobada' : 'pendiente', t.aprobadoPor, t.aprobadoEn ? t.aprobadoEn.slice(0, 10) : '', t.activo ? 'sí' : 'no', a?.desde ? a.desde.slice(0, 10) : '', a?.desde ? String(a.meses) : '', a?.estancada ? 'sí' : 'no'].map(csvEscape).join(','));
+      L.push([t.nit, t.razonSocial, canonTipoPrueba(t.tipoPrueba), canonCategoria(t.categoria), canonTerritorio(t.territorio), t.monto.toFixed(2), iva.toFixed(2), (t.monto + iva).toFixed(2), t.anio, t.noAplica ? 'no aplica' : esSinTarifa(t.monto) ? 'sin tarifa' : t.aprobadoEn ? 'aprobada' : 'pendiente', t.aprobadoPor, t.aprobadoEn ? t.aprobadoEn.slice(0, 10) : '', t.activo ? 'sí' : 'no', a?.desde ? a.desde.slice(0, 10) : '', a?.desde ? String(a.meses) : '', a?.estancada ? 'sí' : 'no'].map(csvEscape).join(','));
     }
     const blob = new Blob(['﻿' + L.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tarifario_${nitFijo ? nitFijo + '_' : ''}${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href);
@@ -129,7 +138,7 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
           <select className="input" value={territorio} onChange={e => setTerritorio(e.target.value)} title="Territorio"><option value="">Territorio (todos)</option>{TERRITORIOS.map(t => <option key={t} value={t}>{t}</option>)}</select>
           <select className="input" value={estado} onChange={e => setEstado(e.target.value as Estado)} title="Estado">
             <option value="activas">Activas</option><option value="pendientes">Pendientes de aprobación</option><option value="aprobadas">Aprobadas</option>
-            <option value="sin_tarifa">Sin tarifa (Q0)</option><option value="estancadas">Estancadas (sin subir &gt; {umbralMeses} meses)</option><option value="duplicadas">Combinaciones repetidas</option><option value="inactivas">Inactivas</option>
+            <option value="sin_tarifa">Sin tarifa (Q0)</option><option value="no_aplica">No aplica (no se cobra)</option><option value="estancadas">Estancadas (sin subir &gt; {umbralMeses} meses)</option><option value="duplicadas">Combinaciones repetidas</option><option value="inactivas">Inactivas</option>
           </select>
           <span style={{ marginLeft: 'auto', color: 'var(--ink-4)' }}>{filas.length} tarifa{filas.length === 1 ? '' : 's'}</span>
           <button className="btn btn-secondary" style={{ fontSize: 12 }} onClick={exportar} disabled={filas.length === 0}><I.Download size={13} /> CSV</button>
@@ -145,11 +154,12 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
             {filas.length === 0 && <tr><td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>{tarifas.length === 0 ? 'El tarifario está vacío.' : 'Nada con esos filtros.'}{puedeEditar && disponible && tarifas.length === 0 ? ' Cargá la primera con "Nueva tarifa".' : ''}</td></tr>}
             {filas.map(t => {
               const sin = esSinTarifa(t.monto);
+              const na = !!t.noAplica;   // 045: acordado que no se cobra (no es «sin tarifa»)
               const a = antiguedad[t.id];
               const hist = historial[t.id];
               return (
                 <Fragment key={t.id}>
-                  <tr style={{ opacity: t.activo ? 1 : 0.55, background: duplicadas.has(t.id) ? 'rgba(138, 42, 42, 0.05)' : undefined }}>
+                  <tr data-tarifa={t.id} data-no-aplica={na ? 'si' : undefined} style={{ opacity: t.activo ? 1 : 0.55, background: duplicadas.has(t.id) ? 'rgba(138, 42, 42, 0.05)' : undefined }}>
                     <td className="col-empresa"><div className="cell-strong cell-ellipsis" style={{ fontSize: 12.5, maxWidth: 'none' }} title={[nombreCliente(t), t.razonSocial].filter(Boolean).join(' · ') || t.nit}>{nombreCliente(t) || t.razonSocial || '—'}</div><div className="num cell-mute cell-ellipsis" style={{ fontSize: 11, maxWidth: 'none' }} title={`${nombreCliente(t) && t.razonSocial ? t.razonSocial + ' · ' : ''}NIT ${t.nit}`}>{nombreCliente(t) && t.razonSocial && t.razonSocial.trim().toLowerCase() !== nombreCliente(t)!.trim().toLowerCase() ? `${t.razonSocial} · ` : ''}NIT {t.nit}{duplicadas.has(t.id) && <span className="badge badge-wine" style={{ fontSize: 9.5, marginLeft: 6 }}>Repetida</span>}</div></td>
                     <td style={{ fontSize: 12 }}>{canonTipoPrueba(t.tipoPrueba)}{canonTipoPrueba(t.tipoPrueba) !== t.tipoPrueba.trim().toUpperCase() && <span className="cell-mute" style={{ fontSize: 10.5 }}> ({t.tipoPrueba})</span>}</td>
                     <td style={{ fontSize: 12 }} title={esUnica(t.categoria) ? 'Sin categoría: la forma de precio de este servicio no la usa' : undefined}>{dimTexto(t.categoria)}{!esUnica(t.categoria) && canonCategoria(t.categoria) !== t.categoria.trim().toUpperCase() && <span className="cell-mute" style={{ fontSize: 10.5 }}> ({t.categoria})</span>}</td>
@@ -157,13 +167,17 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
                     <td className="num" style={{ whiteSpace: 'nowrap' }}>
                       {editando === t.id ? (
                         <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                          <input autoFocus aria-label={`Monto de ${descripcion(t)}`} className="input num" value={montoEdit} disabled={busyId === t.id} onChange={e => setMontoEdit(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void guardarMonto(t); } if (e.key === 'Escape') setEditando(null); }} style={{ fontSize: 12, padding: '3px 6px', width: 90 }} />
+                          <label style={{ display: 'inline-flex', gap: 4, alignItems: 'center', fontSize: 11.5, cursor: 'pointer' }} title="Acordado con el cliente que este servicio no se le cobra. No es Q0 (sin tarifa definida).">
+                            <input type="checkbox" role="switch" aria-checked={noAplicaEdit} aria-label={`No se cobra (no aplica): ${descripcion(t)}`} checked={noAplicaEdit} disabled={busyId === t.id} onChange={e => setNoAplicaEdit(e.target.checked)} data-campo="no-aplica" /> No se cobra (no aplica)
+                          </label>
+                          {!noAplicaEdit && <input autoFocus aria-label={`Monto de ${descripcion(t)}`} className="input num" value={montoEdit} disabled={busyId === t.id} onChange={e => setMontoEdit(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void guardarMonto(t); } if (e.key === 'Escape') setEditando(null); }} style={{ fontSize: 12, padding: '3px 6px', width: 90 }} />}
                           <input aria-label={`Motivo del cambio de ${descripcion(t)}`} className="input" placeholder="Motivo (opcional)" value={motivoEdit} disabled={busyId === t.id} maxLength={200} onChange={e => setMotivoEdit(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void guardarMonto(t); } if (e.key === 'Escape') setEditando(null); }} style={{ fontSize: 12, padding: '3px 6px', width: 150 }} />
                           <button type="button" className="btn btn-primary" style={{ fontSize: 11, padding: '3px 8px' }} disabled={busyId === t.id} onClick={() => void guardarMonto(t)}>Guardar</button>
                           <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 6px' }} disabled={busyId === t.id} onClick={() => setEditando(null)}>Esc</button>
                         </span>
-                      ) : sin ? <span className="badge badge-wine" style={{ fontSize: 10 }}>Sin tarifa</span> : <span className="cell-strong">{Q(t.monto)}</span>}
-                      {puedeEditar && t.activo && editando !== t.id && <button type="button" className="btn btn-ghost" aria-label={`Editar monto de ${descripcion(t)}`} title="Editar monto" style={{ fontSize: 11, padding: '1px 6px', marginLeft: 4 }} onClick={() => { setEditando(t.id); setMontoEdit(t.monto.toFixed(2)); setMotivoEdit(''); }}>✎</button>}
+                      ) : na ? <span className="badge badge-mute" style={{ fontSize: 10 }} data-etiqueta-no-aplica title="Acordado con el cliente: este servicio no se le cobra. Sus pruebas no cuentan como «Falta tarifa» ni como por cobrar.">No aplica</span>
+                        : sin ? <span className="badge badge-wine" style={{ fontSize: 10 }}>Sin tarifa</span> : <span className="cell-strong">{Q(t.monto)}</span>}
+                      {puedeEditar && t.activo && editando !== t.id && <button type="button" className="btn btn-ghost" aria-label={`Editar monto de ${descripcion(t)}`} title="Editar monto o marcar «No se cobra (no aplica)»" style={{ fontSize: 11, padding: '1px 6px', marginLeft: 4 }} onClick={() => { setEditando(t.id); setMontoEdit(na ? '' : t.monto.toFixed(2)); setMotivoEdit(''); setNoAplicaEdit(na); }}>✎</button>}
                     </td>
                     <td className="num cell-mute">{sin ? '—' : Q(Math.round(t.monto * 112) / 100)}</td>
                     <td style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>
@@ -176,6 +190,7 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
                     </td>
                     <td style={{ fontSize: 11.5 }}>
                       {!t.activo ? <span className="badge badge-mute" style={{ fontSize: 10 }}>Inactiva</span>
+                        : na ? <span className="cell-mute" title="No hay precio que aprobar: acordado que no se cobra">no se cobra</span>
                         : sin ? <span className="cell-mute">no aplica</span>
                         : t.aprobadoEn ? <><span className="badge badge-olive" style={{ fontSize: 10 }}>Aprobada</span><div className="cell-mute" style={{ fontSize: 10.5 }}>{t.aprobadoPor} · {fecha(t.aprobadoEn)}</div></>
                         : <><span className="badge badge-warn" style={{ fontSize: 10 }}>Pendiente</span>{puedeEditar && <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: '1px 6px', marginLeft: 4 }} disabled={busyId === t.id} onClick={() => void aprobar(t)}>Aprobar</button>}</>}
@@ -201,7 +216,7 @@ export function TarifasTabla({ disponible, tarifas, nitFijo, razonSocialFija, an
         </table>
         </div>
       </div>
-      <p style={{ fontSize: 12, color: 'var(--ink-4)', marginTop: 10 }}>Una tarifa no se borra: se desactiva (queda el histórico). Cambiar el monto de una tarifa aprobada la deja pendiente de aprobación. &quot;Precio desde&quot;: último cambio registrado o, si no hay, el año de la tarifa; estancada = sin subir hace más de {umbralMeses} meses.</p>
+      <p style={{ fontSize: 12, color: 'var(--ink-4)', marginTop: 10 }}>Una tarifa no se borra: se desactiva (queda el histórico). «No aplica» = acordado que ese servicio no se le cobra al cliente; Q0 sigue siendo «sin tarifa definida», no gratis. Cambiar el monto de una tarifa aprobada la deja pendiente de aprobación. &quot;Precio desde&quot;: último cambio registrado o, si no hay, el año de la tarifa; estancada = sin subir hace más de {umbralMeses} meses.</p>
 
       {alta && <TarifaForm onClose={() => setAlta(false)} tarifas={tarifas} inicial={nitFijo ? { nit: nitFijo, razonSocial: razonSocialFija } : undefined} />}
     </>
@@ -222,7 +237,7 @@ function HistorialPanel({ rows }: { rows: HistorialTarifa[] }) {
             <tr key={h.id}>
               <td className="cell-mute" style={{ whiteSpace: 'nowrap' }}>{fechaHora(h.createdAt)}</td>
               <td>{ETIQUETAS_ACCION[h.accion] ?? h.accion}</td>
-              <td className="num" style={{ whiteSpace: 'nowrap' }}>{h.accion === 'cambio_precio' ? `${QA(h.montoAnterior)} → ${QA(h.montoNuevo)}` : QA(h.montoNuevo)}</td>
+              <td className="num" style={{ whiteSpace: 'nowrap' }}>{h.accion === 'cambio_precio' ? `${QA(h.montoAnterior)} → ${QA(h.montoNuevo)}` : h.accion === 'no_aplica' ? 'no se cobra' : QA(h.montoNuevo)}</td>
               <td className="num" style={{ color: h.variacionPct === null ? undefined : h.variacionPct > 0 ? 'var(--olive)' : 'var(--wine)' }}>{pct(h.variacionPct)}</td>
               <td className="cell-mute">{h.usuario || <span title="Cambio hecho por fuera de la pantalla (SQL directo)">—</span>}</td>
               <td className="cell-mute">{h.motivo || ''}</td>
