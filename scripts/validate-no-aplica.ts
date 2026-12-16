@@ -319,7 +319,7 @@ async function dbLocal(): Promise<Db> {
       const rM = await NA2.marcarNoAplicaPrueba(idF1, { motivo: 'no se le cobra el socio cancelado' }, ACTOR);
       const d1 = await cuenta(), gd1 = await grupo();
       ok(rM.ok && rM.nivel === 'prueba' && d1.sinTarifa === 2 && d1.noAplica === 1 && gd1?.sin_tarifa === 2, `marcarNoAplicaPrueba: sale de sin_tarifa al momento, sin esperar al sync (3 → ${d1.sinTarifa}; grupo ${gd1?.sin_tarifa})${err(rM as never)}`);
-      const gApp = await FA.getGrupo(NIT);
+      const gApp = await FA.getGrupo(`n-${NIT}`);
       const pApp = gApp?.expedientes.flatMap(e => e.pruebas).find(p => p.id === idF1);
       ok(pApp?.estadoTarifa === 'no_aplica' && pApp?.situacion === 'no_cobra' && /^no aplica: /.test(pApp?.motivo ?? ''), 'getGrupo: la pantalla recibe la prueba como «No aplica» con el motivo para el tooltip');
       const rDup = await NA2.marcarNoAplicaPrueba(idF1, { motivo: 'otra vez la misma' }, ACTOR);
