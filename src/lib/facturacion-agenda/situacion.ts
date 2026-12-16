@@ -102,7 +102,15 @@ export function situacionDePruebas(exp: EntradaSituacion, servicios: readonly st
   const unaPrueba = servicios.length === 1;
   const pre2026 = esPre2026(exp.fechaIngreso);
   const todoCancelado = normEstado(sp) === 'CANCELADO' && !ep && !es;
-  return servicios.map(servicio => {
+  // Regla del CFO (2026-12-15): si el PROCESO quedó cerrado sin cobro en la Agenda (DESISTE / NO SE PRESENTÓ /
+  // CANCELADO) y una prueba quedó SIN resultado (pendiente: AGENDADO, EN COLA, vacía), esa prueba ya no se va a
+  // hacer → no se cobra. Una prueba CON resultado (APROBO, SOCIO-COMPLETO, el FEE…) se respeta tal cual.
+  const procesoCerrado = NO_COBRA_GENERICO.includes(normEstado(sp));
+  const cerrarSiPendiente = (d: DecisionPrueba): DecisionPrueba =>
+    procesoCerrado && d.situacion === 'pendiente' && !d.noReconocido   // un estado no reconocido se deja con su aviso: puede ser un resultado mal escrito
+      ? { ...d, situacion: 'no_cobra', noReconocido: false, motivo: `no se cobra: proceso ${sp} en la Agenda y la prueba quedó sin resultado (${d.estadoPrueba || 'sin estado'})` }
+      : d;
+  return servicios.map(servicio => cerrarSiPendiente(((): DecisionPrueba => {
     if (todoCancelado) return { servicio, situacion: 'no_cobra', estadoPrueba: sp, motivo: 'no se cobra: proceso CANCELADO en la Agenda', noReconocido: false };
     if (ES_POLIGRAFO(servicio)) {
       // Fallback a statusProceso solo para una prueba sola o pre-2026; un COMPLETO 2026 sin estadoPoligrafo queda pendiente.
@@ -119,7 +127,7 @@ export function situacionDePruebas(exp: EntradaSituacion, servicios: readonly st
     if (NO_COBRA_GENERICO.includes(normEstado(sp))) return { servicio, situacion: 'no_cobra', estadoPrueba: sp, motivo: `no se cobra: ${sp}`, noReconocido: false };
     if (exp.terminado) return { servicio, situacion: 'cobra', estadoPrueba: sp, motivo: 'terminado en la Agenda', noReconocido: false };
     return { servicio, situacion: 'pendiente', estadoPrueba: sp, motivo: `pendiente: ${sp || 'sin terminar'}`, noReconocido: false };
-  });
+  })()));
 }
 
 function decidirPoligrafo(servicio: string, estado: string, fuente: string): DecisionPrueba {
