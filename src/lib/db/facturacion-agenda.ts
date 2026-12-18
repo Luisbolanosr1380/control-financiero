@@ -856,6 +856,22 @@ export async function empresasSinMapear(opts: { q?: string; limite?: number; des
   return { filas: filt.slice(desde, desde + limite), totalEmpresas: filt.length, totalExpedientes: filt.reduce((s, e) => s + e.expedientes, 0), limite, desde, agregadoEnSql: false };
 }
 
+/**
+ * «Atrasados por mes»: las pruebas por cobrar de empresas SIN MAPEAR que están en cola, una fila liviana por prueba
+ * (empresa, servicio y día de la fecha de resultado en Guatemala; si falta, el ingreso). Misma regla que
+ * facturacion_agenda_sin_mapear; paginado (PostgREST corta en 1,000 filas). Sin las empresas de forma A (040).
+ */
+export async function pruebasSinMapearEnCola(): Promise<{ empresaIdExterno: string; empresaNombreExterno: string; servicio: string; dia: string }[]> {
+  const sb = supabase(); if (!sb) return [];
+  const mapeos = await getMapeos();
+  const arranque = arranquePorEmpresa(mapeos), formaA = formaAPorEmpresa(mapeos);
+  const { cobroPendiente } = await import('@/lib/facturacion-agenda/mapeo');
+  let comps: CompJoin[] = [];
+  try { comps = await paginar<CompJoin>(() => sb.from('facturacion_componente').select(`id, expediente_id, servicio, situacion, estado_tarifa, monto_calculado, detalle_id, factura_id, fecha_resultado, ${EXP_EMBED}`).eq('fuente', FUENTE).eq('situacion', 'cobra').eq('estado_tarifa', 'cliente_sin_mapear').is('factura_id', null).is('detalle_id', null).eq('facturacion_expediente.eliminado', false).order('id'), 'sin mapear (por mes)'); } catch { /* sin la 024 */ }
+  return comps.filter(c => { const e = c.facturacion_expediente; const d = arranque.get(e.empresa_id_externo ?? ''); return !formaA.has(e.empresa_id_externo ?? '') && cobroPendiente(e.status_cobro_externo, e.estatus_pago_externo) && !(d && antesDelArranque(e.fecha_ingreso, d)) && (servicioPorEstado(c.servicio) || (e.terminado && !e.cancelado)); })
+    .map(c => ({ empresaIdExterno: c.facturacion_expediente.empresa_id_externo ?? '', empresaNombreExterno: c.facturacion_expediente.empresa_nombre_externo ?? '', servicio: c.servicio, dia: diaGuatemala(c.fecha_resultado) || (c.facturacion_expediente.fecha_ingreso ?? '').slice(0, 10) }));
+}
+
 export interface GrupoDetalle {
   clave: string; nit: string | null; empresaIdExterno: string; nombre: string; nombreExterno: string;
   grupo: GrupoCliente | null; expedientes: ExpedienteLocal[]; cliente: ClienteSlim | null; sugerencias: ClienteSlim[]; clientes: ClienteSlim[]; centros: CentroCosto[];

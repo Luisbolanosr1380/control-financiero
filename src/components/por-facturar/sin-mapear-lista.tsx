@@ -27,10 +27,10 @@ import { etiquetaOpcionCliente } from './etiqueta-cliente';
 const POR_PAGINA = 25;
 type Accion = 'ninguna' | 'no_factura' | 'mapear' | 'intermediario';
 
-export function SinMapearLista({ totalEmpresas, totalExpedientes, clientes = [], puede = false }: { totalEmpresas: number; totalExpedientes: number; clientes?: ClienteSlim[]; puede?: boolean }) {
+export function SinMapearLista({ totalEmpresas, totalExpedientes, clientes = [], puede = false, qInicial = '' }: { totalEmpresas: number; totalExpedientes: number; clientes?: ClienteSlim[]; puede?: boolean; /** búsqueda con la que abre (enlace desde «Atrasados por mes») */ qInicial?: string }) {
   const router = useRouter();
-  const [q, setQ] = useState('');
-  const [qAplicada, setQAplicada] = useState('');
+  const [q, setQ] = useState(qInicial);
+  const [qAplicada, setQAplicada] = useState(qInicial.trim());
   const [pagina, setPagina] = useState(1);
   const [datos, setDatos] = useState<PaginaSinMapear | null>(null);
   const [cargando, setCargando] = useState(false);

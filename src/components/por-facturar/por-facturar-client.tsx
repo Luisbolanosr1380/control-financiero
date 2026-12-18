@@ -31,12 +31,12 @@ import { textoVia, viaPorNit, type ResumenIntermediario } from '@/lib/facturacio
 import { totalEnProceso } from '@/lib/facturacion-agenda/en-proceso';
 import { COLOR_TRAMO, DIAS_ATRASO, ETIQUETA_TRAMO, csvAtrasados, esAtrasado, kpiAtrasados, ordenarPorAtraso, resumirAntiguedad, textoCelda, textoHace, totalCelda, tramoDe, type CeldaAntiguedad, type TramoAntiguedad } from '@/lib/facturacion-agenda/antiguedad';
 
-interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[]; /** «En proceso (al terminar)»: total y clientes que solo tienen trabajo en proceso */ enProceso?: VistaPorFacturar['enProceso']; /** 046: antigüedad de lo listo (ausente = falta la migración 046) */ antiguedad?: VistaPorFacturar['antiguedad'] }
-type Pestana = 'facturables' | 'sin_mapear' | 'no_facturan' | 'detalles';
+interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[]; /** «En proceso (al terminar)»: total y clientes que solo tienen trabajo en proceso */ enProceso?: VistaPorFacturar['enProceso']; /** 046: antigüedad de lo listo (ausente = falta la migración 046) */ antiguedad?: VistaPorFacturar['antiguedad']; /** `?pestana=sin_mapear&q=…`: abrir en esa pestaña con la búsqueda puesta (enlace desde «Atrasados por mes») */ pestanaInicial?: Pestana; qSinMapear?: string }
+export type Pestana = 'facturables' | 'sin_mapear' | 'no_facturan' | 'detalles';
 
 const hoyGt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
-export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [], enProceso, antiguedad }: Props) {
-  const [pestana, setPestana] = useState<Pestana>('facturables');
+export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [], enProceso, antiguedad, pestanaInicial = 'facturables', qSinMapear = '' }: Props) {
+  const [pestana, setPestana] = useState<Pestana>(pestanaInicial);
   const router = useRouter();
   const puede = usePuede();
   const puedeFacturar = puede('facturar_agenda');
@@ -98,6 +98,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
         </div>
         <div className="page-actions">
           {disponible && <Link href="/por-facturar/produccion" className="btn btn-ghost" data-accion="produccion" title="Producción por mes de terminación: terminado vs facturado vs cobrado, backlog y sin fecha"><I.TrendUp size={13} /> Producción por mes</Link>}
+          {disponible && <Link href="/por-facturar/atrasados" className="btn btn-ghost" data-accion="atrasados-por-mes" title="Lo listo y sin facturar por mes de resultado, contra un mes de corte: Prioridad 1 (meses anteriores), Prioridad 2 (mes de corte) y sin mapear. Se puede imprimir."><I.Calendar size={13} /> Atrasados por mes</Link>}
           {puedeFacturar && disponible && (
             <button className="btn btn-ghost" onClick={() => void reresolver()} disabled={busy} data-accion="re-resolver" title="Vuelve a clasificar la cola local contra el mapeo y el tarifario actuales, sin ir a la Agenda">
               <I.Coins size={13} /> Re-resolver precios
@@ -156,7 +157,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
         <button role="tab" aria-selected={pestana === 'no_facturan'} className={'btn ' + (pestana === 'no_facturan' ? 'btn-secondary' : 'btn-ghost')} onClick={() => setPestana('no_facturan')} data-tab="no-facturan">No se facturan <span className="cell-mute">({noFacturan.length} empresa{noFacturan.length === 1 ? '' : 's'} · {kpis.excluidosNoFactura} exp.)</span></button>
       </div>
 
-      {pestana === 'detalles' ? <DetallesLista detalles={detallesLista} aperturas={aperturas} firmados={firmados} clientes={clientes} /> : pestana === 'no_facturan' ? <NoFacturanLista empresas={noFacturan} puede={puedeFacturar} /> : pestana === 'sin_mapear' ? <SinMapearLista totalEmpresas={sinMapear.empresas} totalExpedientes={sinMapear.expedientes} clientes={clientes} puede={puedeFacturar} /> : <>
+      {pestana === 'detalles' ? <DetallesLista detalles={detallesLista} aperturas={aperturas} firmados={firmados} clientes={clientes} /> : pestana === 'no_facturan' ? <NoFacturanLista empresas={noFacturan} puede={puedeFacturar} /> : pestana === 'sin_mapear' ? <SinMapearLista qInicial={qSinMapear} totalEmpresas={sinMapear.empresas} totalExpedientes={sinMapear.expedientes} clientes={clientes} puede={puedeFacturar} /> : <>
       {intermediarios.length > 0 && (
         <div className="card" style={{ marginBottom: 12 }} data-bloque="intermediarios">
           <div className="card-head"><div className="card-title">Intermediarios</div><div className="card-actions"><span className="cell-mute" style={{ fontSize: 11 }}>traen el negocio pero no pagan: se factura a quien paga cada expediente. Clic en una fila para ver solo sus clientes.</span></div></div>
