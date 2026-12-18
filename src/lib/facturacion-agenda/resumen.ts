@@ -9,6 +9,7 @@ import { servicioPorEstado } from './situacion';
 import { mesGuatemala } from './fecha-resultado';
 import { ESTADOS_EXCLUIDOS, type ExpedienteLocal, type PruebaLocal } from './tipos';
 import type { ResumenEnProceso } from './en-proceso';
+import type { DiaAntiguedad } from './antiguedad';
 
 export interface GrupoCliente {
   /** `n-<nit>` (mapeado) o `e-<empresa.id>` (sin mapear). */
@@ -36,6 +37,8 @@ export interface GrupoCliente {
   fechaIngresoMasAntigua: string | null;
   /** «En proceso (al terminar)»: pruebas pendientes de este cliente con su valor estimado (en-proceso.ts). Ausente = nada en proceso. */
   enProceso?: ResumenEnProceso;
+  /** 046: lo listo y sin facturar por día de la fecha de resultado (antiguedad.ts). Ausente = la base no lo devuelve todavía. */
+  antiguedad?: DiaAntiguedad[];
 }
 
 export const claveGrupo = (e: Pick<ExpedienteLocal, 'nitResuelto' | 'empresaIdExterno'>): string => e.nitResuelto ? `n-${e.nitResuelto}` : `e-${e.empresaIdExterno}`;
