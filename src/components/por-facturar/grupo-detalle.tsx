@@ -31,6 +31,7 @@ import { ETIQUETA_CASO, estimacionEnProceso, marcaEstimado, motivoSinTarifa, pru
 import { ETIQUETA_ESTADO_TARIFA, ETIQUETA_WRITEBACK, montoEfectivo, tienePrecioEspecial, type ExpedienteLocal, type PruebaLocal, type WritebackEstado } from '@/lib/facturacion-agenda/tipos';
 import { PrecioEspecialBoton, PrecioEspecialDialogo, PrecioEspecialMonto } from './precio-especial';
 import { NoAplicaBoton, NoAplicaDialogo, NoAplicaPill } from './no-aplica';
+import { COLOR_TRAMO, ETIQUETA_TRAMO, antiguedadDePrueba, textoHace } from '@/lib/facturacion-agenda/antiguedad';
 import type { GrupoDetalle } from '@/lib/db/facturacion-agenda';
 import { ReintentarWritebackButton } from './reintentar-writeback-button';
 import { GenerarTarifas } from '@/components/tarifario/generar-tarifas';
@@ -333,8 +334,11 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoApl
   // El botón va en las filas en cola (sin factura, sin detalle, sin paquete) que siguen en «Falta tarifa» o con la tarifa sin aprobar.
   const puedeNoAplica = !!p && !!onNoAplica && enColaP && (p.estadoTarifa === 'sin_tarifa' || (p.estadoTarifa === 'resuelta' && p.aprobada === false));
   const cat = p ? p.categoria : e.categoriaCanon, ter = p ? p.territorio : e.territorioResuelto;
+  // 046: antigüedad de la prueba lista y sin facturar (rojo: +60 días · ámbar: 30–60), contra hoy en Guatemala.
+  const ant = p ? antiguedadDePrueba(p, e, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })) : null;
+  const atraso = ant && ant.tramo !== 'reciente' ? ant.tramo : null;
   return (
-    <tr data-expediente={e.idExterno} data-prueba={p?.id ?? ''} data-situacion={p ? (cobrada ? 'cobrada' : cubierta ? 'cubierta' : enColaP ? 'en_cola' : p.situacion) : ''} data-cubierta-por={cubierta?.correlativo ?? ''} style={{ opacity: atenuada ? 0.65 : 1 }}>
+    <tr data-expediente={e.idExterno} data-prueba={p?.id ?? ''} data-situacion={p ? (cobrada ? 'cobrada' : cubierta ? 'cubierta' : enColaP ? 'en_cola' : p.situacion) : ''} data-cubierta-por={cubierta?.correlativo ?? ''} data-antiguedad={ant?.tramo ?? ''} data-dias={ant?.dias ?? ''} style={{ opacity: atenuada && !atraso ? 0.65 : 1, background: atraso === 'mas60' ? 'var(--wine-bg)' : atraso === 'de30a60' ? 'var(--amber-bg)' : undefined, boxShadow: atraso ? `inset 3px 0 0 ${COLOR_TRAMO[atraso]}` : undefined }}>
       {puede && <td className="col-sel">{p && !cubierta ? <input type="checkbox" checked={sel} onChange={onToggle} disabled={!esFacturable} aria-label={`Seleccionar ${e.persona || e.idExterno} · ${p.servicio}`} /> : null}</td>}
       <td className="col-persona">
         {primera ? <>
@@ -360,6 +364,7 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoApl
               ? <span title={`Fuente: ${p.fechaResultadoFuente ? ETIQUETA_FUENTE_FECHA[p.fechaResultadoFuente] : '—'}`}>{diaGuatemala(p.fechaResultado)}{p.fechaResultadoFuente && p.fechaResultadoFuente !== 'agenda' && <span className="cell-mute" style={{ fontSize: 10, marginLeft: 3 }}>{p.fechaResultadoFuente === 'detectado' ? '≈' : '~'}</span>}</span>
               : p.situacion === 'pendiente' ? <span className="cell-mute" title="Todavía sin resultado en la Agenda">—</span> : <span className="cell-mute" title="Sin fecha confiable: la Agenda no la mandó y la entrega del expediente no sirve para esta prueba">sin dato</span>)
           : <span className="cell-mute" title="Fecha de entrega del expediente (sin pruebas calculadas)">{e.fechaEntrega ?? '—'}</span>}
+        {ant && ant.dias !== null && <div data-hace={ant.dias} style={{ fontSize: 11, color: COLOR_TRAMO[ant.tramo] ?? 'var(--ink-4)', fontWeight: atraso ? 600 : undefined }} title={`${ant.porIngreso ? 'Sin fecha de resultado: se cuenta desde el ingreso' : 'Desde la fecha de resultado'} (${ant.fecha}) · ${ETIQUETA_TRAMO[ant.tramo]} sin facturar`}>{textoHace(ant.dias)}{ant.porIngreso ? ' (ingreso)' : ''}</div>}
       </td>
       <td title={e.categoriaPrueba || 'sin categoría'}>{cat && cat !== 'UNICA' ? cat : <span className="cell-mute">—</span>}</td>
       <td title={e.deptoVisita || 'sin depto. de visita'}>{ter && ter !== 'UNICA' ? ter : <span className="cell-mute">{p ? '—' : 'no indicado'}</span>}</td>

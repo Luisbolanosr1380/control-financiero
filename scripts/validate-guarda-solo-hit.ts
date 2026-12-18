@@ -38,6 +38,7 @@ const E2E = ['cambiar-nit', 'cobranza', 'cobranza-recordatorios', 'detalle-digit
 const MIXTOS: Record<string, { niega: string[][]; guarda: RegExp; nota: string }> = {
   'validate-precio-especial.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\(/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
   'validate-anular-libera.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\('validate-anular-libera\.ts'\)/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
+  'validate-antiguedad.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\('validate-antiguedad\.ts'\)/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
   'validate-no-aplica.ts': { niega: [[], [''], ['golden'], ['GOLDEN']], guarda: /if \(BASE === 'hit'\) cargarEnvHit\(/, nota: 'hit escribe en HIT; local es un Postgres en memoria' },
   'validate-meta.ts': { niega: [['golden'], ['GOLDEN'], ['prod']], guarda: /cargarEnvHit\('validate-meta\.ts'\)/, nota: 'sin argumento es puro; local es un Postgres en memoria; hit escribe en HIT' },
   'validate-meta-resumen.ts': { niega: [['golden'], ['GOLDEN'], ['prod']], guarda: /cargarEnvHit\('validate-meta-resumen\.ts'\)/, nota: 'sin argumento es puro; local es un Postgres en memoria; hit escribe en HIT' },

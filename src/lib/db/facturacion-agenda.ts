@@ -25,6 +25,7 @@ import { AgendaApiError, crearAgendaApi, idsDe, resumirCuerpo, type AgendaApi, t
 import { antesDelArranque, armarFactura, centroPorServicio, clasificarExpediente, expedienteALocal, facturasDelExpediente, montoParaAgenda, conPrecioEfectivo, pruebaEnCola, pruebaParaFactura, type ContextoPrecio, type PruebaCalculada, type PruebaParaFactura } from '@/lib/facturacion-agenda/mapeo';
 export { facturasDelExpediente };
 import { agruparPorCliente, kpisPorFacturar, parseClave, type GrupoCliente, type KpisPorFacturar } from '@/lib/facturacion-agenda/resumen';
+import { diaGuatemala } from '@/lib/facturacion-agenda/fecha-resultado';
 import { ETIQUETA_WRITEBACK, FUENTE_AGENDA, type ClienteExterno, type EmpresaNoFactura, type ComponentePrecio, type DetalleFacturaExpediente, type EstadoTarifa, type ExpedienteAgenda, type ExpedienteLocal, type FuenteFechaResultado, type PruebaLocal, type Situacion, type SyncEstado, type WritebackEstado } from '@/lib/facturacion-agenda/tipos';
 import { servicioPorEstado } from '@/lib/facturacion-agenda/situacion';
 import { parseProduccion, type ProduccionMensual } from '@/lib/facturacion-agenda/produccion';
@@ -606,6 +607,8 @@ export interface VistaPorFacturar {
   intermediarios?: ResumenIntermediario[];
   /** «En proceso (al terminar)»: el total y los clientes que SOLO tienen trabajo en proceso (no están en `grupos` porque no tienen nada en cola). */
   enProceso?: { total: ResumenEnProceso; soloEnProceso: GrupoCliente[] };
+  /** 046: presente si la base ya devuelve la antigüedad. `soloEnDetalle` = clientes con todo lo listo reservado en detalles sin facturar (no están en `grupos`). */
+  antiguedad?: { soloEnDetalle: GrupoCliente[] };
 }
 
 interface ConteoEstado { estado_tarifa: EstadoTarifa; total: number; en_cola: number; empresas_en_cola: number }
@@ -613,7 +616,9 @@ interface GrupoRpc { nit_resuelto: string; empresa_id_externo: string | null; em
 interface FacturadoRpc { nit_resuelto: string | null; facturados: number; writeback_pendiente: number; con_megapaca: number }
 interface NoFacturaRpc { empresa_id_externo: string; empresa_nombre_externo: string | null; motivo_no_factura: string | null; creado_por: string | null; updated_at: string | null; expedientes: number }
 interface DetalleRpc { estado: string; n: number; total: number | string }
-interface ResumenRpc { conteos: ConteoEstado[]; grupos: GrupoRpc[]; facturados: FacturadoRpc[]; total: number; excluidos: number; /** 018 */ excluidos_no_factura?: number; no_facturan?: NoFacturaRpc[]; /** 019 */ detalles?: DetalleRpc[]; /** 024 */ pendientes?: number; pendientes_expedientes?: number; parciales?: number; por_prueba?: boolean }
+/** 046: antigüedad de lo listo y sin facturar, por cliente y día (Guatemala) de la fecha de resultado. */
+interface AntiguedadRpc { nit_resuelto: string; empresa_id_externo: string | null; empresa_nombre_externo: string | null; dia: string | null; pruebas: number; monto: number | string; sin_tarifa: number; en_detalle?: number }
+interface ResumenRpc { /** 046: ausente = la base no tiene la migración */ antiguedad?: AntiguedadRpc[]; conteos: ConteoEstado[]; grupos: GrupoRpc[]; facturados: FacturadoRpc[]; total: number; excluidos: number; /** 018 */ excluidos_no_factura?: number; no_facturan?: NoFacturaRpc[]; /** 019 */ detalles?: DetalleRpc[]; /** 024 */ pendientes?: number; pendientes_expedientes?: number; parciales?: number; por_prueba?: boolean }
 
 /** SOLO si la base no tiene la 030 (la RPC del resumen no trae total_con_iva): aproximación vieja, el 12 % sobre la suma. Con la 030 aplicada no se usa. */
 const conIvaSinLa030 = (sumaSinIva: number): number => Math.round(sumaSinIva * 112) / 100;
@@ -635,7 +640,7 @@ const vigenteSql = <T extends Filtrable>(q: T): T => q.eq('terminado', true).eq(
 const ESTADOS: EstadoTarifa[] = ['resuelta', 'sin_tarifa', 'cliente_sin_mapear', 'excluido_psicometrica', 'excluido_no_factura'];
 
 /** Fila de facturacion_componente con su expediente embebido (fallback sin RPC). */
-interface CompJoin { id: string; expediente_id: string; servicio: string; situacion: Situacion; estado_tarifa: EstadoTarifa; monto_calculado: number | string | null; /** 037 */ monto_ajustado?: number | string | null; detalle_id: string | null; factura_id: string | null; facturacion_expediente: { nit_resuelto: string | null; empresa_id_externo: string | null; empresa_nombre_externo: string | null; estado_tarifa: EstadoTarifa; terminado: boolean; cancelado: boolean; eliminado: boolean; fecha_ingreso: string | null; cobro_megapaca: number | string | null; status_cobro_externo: string | null; estatus_pago_externo: string | null } }
+interface CompJoin { id: string; expediente_id: string; servicio: string; situacion: Situacion; estado_tarifa: EstadoTarifa; monto_calculado: number | string | null; /** 037 */ monto_ajustado?: number | string | null; /** 025 */ fecha_resultado?: string | null; detalle_id: string | null; factura_id: string | null; facturacion_expediente: { nit_resuelto: string | null; empresa_id_externo: string | null; empresa_nombre_externo: string | null; estado_tarifa: EstadoTarifa; terminado: boolean; cancelado: boolean; eliminado: boolean; fecha_ingreso: string | null; cobro_megapaca: number | string | null; status_cobro_externo: string | null; estatus_pago_externo: string | null } }
 const EXP_EMBED = 'facturacion_expediente!inner(nit_resuelto, empresa_id_externo, empresa_nombre_externo, estado_tarifa, terminado, cancelado, eliminado, fecha_ingreso, cobro_megapaca, status_cobro_externo, estatus_pago_externo)';
 
 /**
@@ -652,12 +657,25 @@ async function resumenSinRpc(sb: NonNullable<ReturnType<typeof supabase>>, arran
   try {
     comps = await paginar<CompJoin>(() => sb.from('facturacion_componente').select(`*, ${EXP_EMBED}`).eq('fuente', FUENTE).eq('situacion', 'cobra').is('factura_id', null).eq('facturacion_expediente.eliminado', false).order('id'), 'cola (pruebas)');
   } catch (e) { if (!/facturacion_componente/.test(e instanceof Error ? e.message : String(e))) throw e; }
-  const detallesVivos = new Set<string>(); const anulados = new Set<string>();
+  const detallesVivos = new Set<string>(); const anulados = new Set<string>(); const detFacturados = new Set<string>();
   const idsDet = [...new Set(comps.map(c => c.detalle_id).filter((x): x is string => !!x))];
-  if (idsDet.length) { const { data } = await sb.from('detalle_facturacion').select('id, estado').in('id', idsDet); for (const d of (data ?? []) as { id: string; estado: string }[]) (d.estado === 'anulada' ? anulados : d.estado === 'facturada' ? new Set<string>() : detallesVivos).add(d.id); }
+  if (idsDet.length) { const { data } = await sb.from('detalle_facturacion').select('id, estado').in('id', idsDet); for (const d of (data ?? []) as { id: string; estado: string }[]) (d.estado === 'anulada' ? anulados : d.estado === 'facturada' ? detFacturados : detallesVivos).add(d.id); }
   const { cobroPendiente } = await import('@/lib/facturacion-agenda/mapeo');
   const enColaDe = (c: CompJoin): boolean => { const e = c.facturacion_expediente; const d = arranque.get(e.empresa_id_externo ?? ''); return (!c.detalle_id || anulados.has(c.detalle_id)) && !['excluido_psicometrica', 'excluido_no_factura'].includes(e.estado_tarifa) && cobroPendiente(e.status_cobro_externo, e.estatus_pago_externo) && !(d && antesDelArranque(e.fecha_ingreso, d)) && (servicioPorEstado(c.servicio) || (e.terminado && !e.cancelado)); };
   const cola = comps.filter(enColaDe);
+  // 046: antigüedad en memoria (misma regla que la RPC): lista y sin facturar = la regla de cola sin mirar la reserva en un detalle.
+  const antig = new Map<string, AntiguedadRpc>();
+  for (const c of comps) {
+    const e = c.facturacion_expediente; const nit = e.nit_resuelto;
+    const efectivo = Number(c.monto_ajustado ?? c.monto_calculado ?? 0);
+    if (!nit || (c.detalle_id && detFacturados.has(c.detalle_id)) || !enColaDe({ ...c, detalle_id: null }) || !(c.estado_tarifa === 'sin_tarifa' || (c.estado_tarifa === 'resuelta' && efectivo > 0))) continue;
+    const dia = diaGuatemala(c.fecha_resultado) || (e.fecha_ingreso ?? '').slice(0, 10);
+    const k = `${nit}|${dia}`;
+    const a = antig.get(k) ?? { nit_resuelto: nit, empresa_id_externo: e.empresa_id_externo, empresa_nombre_externo: e.empresa_nombre_externo, dia: dia || null, pruebas: 0, monto: 0, sin_tarifa: 0, en_detalle: 0 };
+    if (c.estado_tarifa === 'resuelta') { a.pruebas++; a.monto = Math.round((Number(a.monto) + efectivo) * 100) / 100; } else a.sin_tarifa++;
+    if (c.detalle_id && detallesVivos.has(c.detalle_id)) a.en_detalle = (a.en_detalle ?? 0) + 1;
+    antig.set(k, a);
+  }
   const conteos: ConteoEstado[] = [];
   for (const estado of ESTADOS) {
     const total = await cuentaComp(q => q.eq('estado_tarifa', estado));
@@ -705,7 +723,7 @@ async function resumenSinRpc(sb: NonNullable<ReturnType<typeof supabase>>, arran
     const { data } = await sb.from('detalle_facturacion').select('estado, total').eq('fuente', FUENTE).limit(5000);
     for (const d of (data ?? []) as { estado: string; total: number | string }[]) { const x = detalles.find(y => y.estado === d.estado) ?? (detalles.push({ estado: d.estado, n: 0, total: 0 }), detalles[detalles.length - 1]); x.n++; x.total = Math.round((Number(x.total) + Number(d.total)) * 100) / 100; }
   } catch { /* sin la 019 */ }
-  return { conteos, grupos: [...grupos.values()], facturados: [...fact.values()], total, excluidos, excluidos_no_factura: excluidosNoFactura, no_facturan: noFacturan, detalles, pendientes: pendRows.length, pendientes_expedientes: new Set(pendRows.map(r => r.expediente_id)).size, parciales, por_prueba: true };
+  return { antiguedad: [...antig.values()], conteos, grupos: [...grupos.values()], facturados: [...fact.values()], total, excluidos, excluidos_no_factura: excluidosNoFactura, no_facturan: noFacturan, detalles, pendientes: pendRows.length, pendientes_expedientes: new Set(pendRows.map(r => r.expediente_id)).size, parciales, por_prueba: true };
 }
 
 /**
@@ -747,6 +765,16 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
     if (!x) continue;
     x.facturados += Number(f.facturados); x.writebackPendiente += Number(f.writeback_pendiente); x.expedientes += Number(f.facturados);
   }
+  // 046: antigüedad de lo listo y sin facturar. Los clientes que tienen TODO reservado en detalles (no están en la lista) van aparte:
+  // solo se muestran con el filtro «Atrasados» y en el CSV (la lista «Facturables» no cambia).
+  const soloEnDetalle = new Map<string, GrupoCliente>();
+  for (const a of r.antiguedad ?? []) {
+    let x = porNit.get(a.nit_resuelto) ?? soloEnDetalle.get(a.nit_resuelto);
+    if (!x) { x = base(a.nit_resuelto, a.empresa_id_externo, a.empresa_nombre_externo); soloEnDetalle.set(a.nit_resuelto, x); }
+    if (!porNit.has(a.nit_resuelto)) x.enDetalle += Number(a.en_detalle ?? 0);
+    (x.antiguedad ??= []).push({ dia: (a.dia ?? '').slice(0, 10), pruebas: Number(a.pruebas ?? 0), monto: Number(a.monto ?? 0), sinTarifa: Number(a.sin_tarifa ?? 0) });
+  }
+  if (r.antiguedad) for (const g of [...porNit.values(), ...soloEnDetalle.values()]) g.antiguedad = (g.antiguedad ?? []).sort((a, b) => (a.dia || '9999').localeCompare(b.dia || '9999'));   // mismo orden venga de la RPC o del fallback
   // «En proceso»: cada cliente de la lista lleva lo suyo; los que SOLO tienen trabajo en proceso van aparte (la lista «Facturables» no cambia).
   const soloEnProceso: GrupoCliente[] = [];
   for (const g of enProc?.grupos ?? []) {
@@ -784,7 +812,7 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
   const clientesSlim: ClienteSlim[] = clientes.filter(c => c.activo !== false).map(c => slimDe(c, agenda));
   const detalles = DETALLES_VACIOS();
   for (const d of r.detalles ?? []) { const k = d.estado as keyof typeof detalles; if (detalles[k]) detalles[k] = { n: Number(d.n), total: Number(d.total) }; }
-  return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit, intermediarios: resumirIntermediarios(filasInt ?? []), enProceso: enProc ? { total: enProc.total, soloEnProceso } : undefined };
+  return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit, intermediarios: resumirIntermediarios(filasInt ?? []), enProceso: enProc ? { total: enProc.total, soloEnProceso } : undefined, antiguedad: r.antiguedad ? { soloEnDetalle: [...soloEnDetalle.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')) } : undefined };
 }
 
 export interface EmpresaSinMapear { empresaIdExterno: string; empresaNombreExterno: string; expedientes: number; fechaMasAntigua: string | null; fechaMasReciente: string | null; /** 040: etiqueta del intermediario (forma B: etiquetada pero todavía sin mapear) */ intermediario?: string | null }
