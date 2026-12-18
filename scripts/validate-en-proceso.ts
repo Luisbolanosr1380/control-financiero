@@ -104,9 +104,14 @@ const exp = (id: string, extra: Partial<ExpedienteAgenda> = {}): ExpedienteAgend
   ok(E.motivoSinTarifa(prueba(sinCat, ctx(igual)))?.etiqueta === 'En proceso: se cotiza al terminar', '   motivo: «En proceso: se cotiza al terminar» (es normal)');
   ok(E.motivoSinTarifa(pAmb)?.clave === 'en_proceso' && E.motivoSinTarifa(pAmb)?.problema === false, 'pendiente ambigua por territorio → «En proceso: se cotiza al terminar», no es un problema');
 
-  x = est(exp('a4', { statusProceso: 'DESISTE', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(igual));
-  ok(x.caso === 'en_riesgo' && !x.suma && x.valor === 350, 'statusProceso DESISTE → en_riesgo: se muestra con su valor (350.00) y NO suma');
-  x = est(exp('a4', { statusProceso: ' no se presentó ', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(metroSolo));
+  // Regla del CFO (15-dic-2026, PR #90): el motor ya deja `no_cobra` la prueba sin resultado de un proceso DESISTE / NO SE PRESENTÓ,
+  // así que no llega a «en proceso». `en_riesgo` queda como red de seguridad para una `pendiente` que llegue con ese estado.
+  const pDes = prueba(exp('a4', { statusProceso: 'DESISTE', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(igual));
+  ok(pDes.situacion === 'no_cobra' && E.estimacionEnProceso(pDes, { statusProceso: 'DESISTE', fechaIngreso: '2026-11-20' }, HOY) === null, 'statusProceso DESISTE con el socio sin resultado → el motor la deja no_cobra y no entra a «en proceso»');
+  const PEND = { situacion: 'pendiente' as const };
+  x = est(exp('a4', { statusProceso: 'DESISTE', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(igual), PEND);
+  ok(x.caso === 'en_riesgo' && !x.suma && x.valor === 350, 'una `pendiente` con statusProceso DESISTE → en_riesgo: se muestra con su valor (350.00) y NO suma');
+  x = est(exp('a4', { statusProceso: ' no se presentó ', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(metroSolo), PEND);
   ok(x.caso === 'en_riesgo' && !x.suma && x.estimado, '« no se presentó » (minúsculas, tilde, espacios) también es en_riesgo; no suma aunque tenga estimado');
 
   x = est(exp('a5', { fechaIngreso: '2026-08-10' }), ctx(igual));
@@ -136,7 +141,7 @@ const exp = (id: string, extra: Partial<ExpedienteAgenda> = {}): ExpedienteAgend
   ok(!E.pruebaEnProceso(pp, { ...expCola, estadoTarifa: 'excluido_psicometrica' }) && !E.pruebaEnProceso(pp, { ...expCola, estadoTarifa: 'excluido_no_factura' }) && !E.pruebaEnProceso(pp, { ...expCola, arranqueExcluido: true }), 'psicométricas, empresas que no se facturan y lo anterior al arranque → fuera');
   ok(!E.pruebaEnProceso({ ...pp, situacion: 'cobra' }, expCola) && !E.pruebaEnProceso({ ...pp, situacion: 'no_cobra' }, expCola) && !E.pruebaEnProceso({ ...pp, facturaId: 'f' }, expCola), 'lo que ya cobra, no se cobra o ya tiene factura → fuera');
   const r = E.RESUMEN_EN_PROCESO_VACIO();
-  for (const y of [est(exp('a1'), ctx(igual)), est(exp('a2'), ctx(metroSolo)), est(sinCat, ctx(igual)), est(exp('a4', { statusProceso: 'DESISTE', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(igual)), est(exp('a5', { fechaIngreso: '2026-08-10' }), ctx(igual))]) E.sumarEnProceso(r, y);
+  for (const y of [est(exp('a1'), ctx(igual)), est(exp('a2'), ctx(metroSolo)), est(sinCat, ctx(igual)), est(exp('a4', { statusProceso: 'DESISTE', estadoSocio: 'SOCIO-EN PROCESO' }), ctx(igual), PEND), est(exp('a5', { fechaIngreso: '2026-08-10' }), ctx(igual))]) E.sumarEnProceso(r, y);
   ok(r.valor === 1012.5 && r.pruebas === 3 && r.conPrecio === 2 && r.estimadas === 1 && r.valorEstimado === 312.5, `resumen: 350 + 312.50 (estimado) + 350 (estancada) = Q1,012.50 en 3 pruebas → ${r.valor} / ${r.pruebas}`);
   ok(r.sinEstimar === 1 && r.enRiesgo === 1 && r.valorEnRiesgo === 350 && r.estancadas === 1 && E.totalEnProceso(r) === 5, 'resumen: + 1 sin estimar · 1 en riesgo (Q350, no suma) · 1 estancada · 5 en total');
 
