@@ -4,8 +4,9 @@
  * acá — solo proyectamos / filtramos lo que ya devuelve el backend.
  *
  * Las tools que dependen de un período aceptan un parámetro `periodo`
- * (mes_actual | mes_anterior | ultimos_3_meses | ultimos_6_meses | ytd |
- * rango) e incluyen un bloque "metadata" en su respuesta con fecha_desde,
+ * (hoy | ayer | semana_actual | semana_pasada | ultimos_7_dias |
+ * ultimos_30_dias | mes_actual | mes_anterior | ultimos_3_meses |
+ * ultimos_6_meses | ytd | rango) e incluyen un bloque "metadata" en su respuesta con fecha_desde,
  * fecha_hasta, estado_periodo, días transcurridos, etc. — para que el
  * modelo NUNCA confunda YTD con "este mes" ni compare un mes en curso
  * contra otro cerrado sin advertirlo.
@@ -70,7 +71,10 @@ import {
 import { getPeriodos, getPeriodoPorId, getLineasPlanilla, getPagosPendientes, getKPIsPagosPendientes, getBoletasDelEmpleado } from '@/lib/db/planillas';
 import { construirFlujo } from '@/lib/flujo/construir-flujo';
 import { getObligacionesRecurrentes } from '@/lib/flujo/obligaciones';
-import { resolverPeriodo, enRango, type PeriodoNombre, type PeriodoMetadata } from '@/lib/db/periodos';
+import { resolverPeriodo, enRango, PERIODOS_NOMBRES, type PeriodoNombre, type PeriodoMetadata } from '@/lib/db/periodos';
+import { CONTRAS, claveVentana, diferencia, promedio, referenciaDe, semanasRecientes, textoVentana, ventanaMedida } from '@/lib/ai/comparar-periodos';
+import { METRICAS, DEFINICION_METRICA, cargarMetrica } from '@/lib/resumen/metricas-periodo';
+import { cargarResumenHoy } from '@/lib/resumen/hoy';
 import type { Invoice, InvoiceStatus } from '@/lib/types';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
 import { type VentanasCalendario } from '@/lib/ai/contexto-calendario';
@@ -80,11 +84,16 @@ import { agregadosJunta, comparativo, mesDeCorte, MESES_CORTOS, mesesHasta, real
 
 const ESTADOS = ['vencido', 'por_cobrar', 'cobrado', 'anulado', 'pendiente', 'emitida', 'contabilizado'] as const;
 
-const PERIODOS = ['mes_actual', 'mes_anterior', 'ultimos_3_meses', 'ultimos_6_meses', 'ytd', 'rango'] as const;
+const PERIODOS = PERIODOS_NOMBRES;
 const periodoDesc =
-  'Período a consultar. mes_actual = mes en curso (no cerrado). mes_anterior = último mes completo. ' +
+  'Período a consultar, en días de Guatemala. hoy = el día de hoy (sigue en curso). ayer = el día anterior. ' +
+  'semana_actual = del lunes a hoy (la semana va de lunes a domingo). semana_pasada = lunes a domingo de la semana anterior. ' +
+  'ultimos_7_dias / ultimos_30_dias = hoy y los 6 / 29 días anteriores. ' +
+  'mes_actual = mes en curso (no cerrado). mes_anterior = último mes completo. ' +
   'ultimos_3_meses / ultimos_6_meses = N meses cerrados (excluye el mes en curso). ytd = año a la fecha. ' +
-  'rango = pasar desde y hasta. Para "este mes" usar mes_actual; para "el mes pasado" mes_anterior; para "cómo viene el año" ytd.';
+  'rango = pasar desde y hasta. Para "hoy" usar hoy; "esta semana" semana_actual; "la semana pasada" o "la última semana" semana_pasada; ' +
+  '"este mes" mes_actual; "el mes pasado" mes_anterior; "cómo viene el año" ytd. ' +
+  'La respuesta trae metadata.rango_texto con el rango exacto en palabras: decíselo al usuario.';
 
 function normalizar(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -154,6 +163,82 @@ async function ultimaFacturaCliente(custId: string) {
 // ===========================================================================
 
 export const aiTools = {
+  resumenHoy: tool({
+    description:
+      'RESUMEN DEL DÍA en UNA llamada: facturado hoy, cobrado hoy, por cobrar (total y vencido), por facturar de la Agenda ' +
+      '(listo, en detalles sin factura, atrasado +30 días), trabajo en proceso estimado, pagos programados de hoy y de los próximos 7 días, y saldo de bancos. ' +
+      'USAR para "¿cómo vamos hoy?", "¿cómo estamos?", "dame el resumen", "¿cuánto se facturó hoy?", "¿cuánto recuperamos / cobramos hoy?", ' +
+      '"¿cuánto tengo pendiente de cobro hoy?", "¿cuánto tengo por facturar?", "¿qué hay que pagar hoy?", "¿cuánto hay en bancos?". ' +
+      'Cada bloque dice si su monto lleva IVA o no (campos _con_iva_Q / sin_iva_Q y notas): repetilo al responder. ' +
+      'Si un bloque viene con disponible=false, decí que ese dato no está disponible y el motivo; nunca lo estimes. ' +
+      'Para comparar hoy o la semana contra otros periodos usar compararPeriodos.',
+    parameters: z.object({}),
+    execute: async () => cargarResumenHoy(),
+  }),
+
+  compararPeriodos: tool({
+    description:
+      'COMPARA una métrica entre un periodo y su referencia, y trae la serie de las últimas 8 semanas (lunes a domingo). ' +
+      'metrica: facturado (facturas emitidas, con IVA) | cobrado (cobros recibidos) | gastos (gastos registrados, con IVA) | ' +
+      'por_facturar (producción terminada de la Agenda en el periodo, sin IVA). ' +
+      'contra: periodo_anterior (el periodo igual anterior, cortado a la misma altura si el periodo sigue en curso) | ' +
+      'mismo_periodo_mes_pasado (días y semanas: 4 semanas antes, mismos días de la semana; meses: un mes antes) | ' +
+      'promedio_ultimas_4_semanas (promedio de la misma ventana en las 4 semanas anteriores; solo periodos de hasta 7 días). ' +
+      'Devuelve los dos valores, la diferencia en Q y en %, y serie_semanal. ' +
+      'USAR para "¿cuánto facturamos la última semana y cómo se compara con las anteriores?" (periodo=semana_pasada, contra=promedio_ultimas_4_semanas), ' +
+      '"¿cobramos más esta semana que la pasada?" (periodo=semana_actual, contra=periodo_anterior: periodo es SIEMPRE el más reciente; la semana pasada es la referencia y la trae la tool), ' +
+      '"¿hoy fue un buen día?" (hoy, promedio_ultimas_4_semanas), ' +
+      '"¿cómo va el mes contra el anterior?" (mes_actual, periodo_anterior). ' +
+      'Al responder decí los dos rangos exactos (periodo.rango_texto y referencia.rango_texto) y si el monto lleva IVA (metrica.iva). ' +
+      'Si periodo.en_curso es true, avisá que el periodo no terminó.',
+    parameters: periodoParams.extend({
+      metrica: z.enum(METRICAS).describe('Qué se compara.'),
+      periodo: z.enum(PERIODOS).describe('El periodo que se quiere evaluar (el MÁS RECIENTE de los dos que se comparan). "Esta semana contra la pasada" → semana_actual; "la semana pasada contra las anteriores" → semana_pasada. ' + periodoDesc),
+      contra: z.enum(CONTRAS).default('periodo_anterior').describe('Contra qué se compara.'),
+    }),
+    execute: async ({ metrica, periodo, desde, hasta, contra }) => {
+      let m: PeriodoMetadata;
+      try { m = meta({ periodo, desde, hasta }); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+      const v = ventanaMedida(m);
+      const ref = referenciaDe(periodo as PeriodoNombre, v, contra);
+      if (!ref.ok) return { ok: false, error: ref.error };
+      const def = DEFINICION_METRICA[metrica];
+      try {
+        const sumar = await cargarMetrica(metrica);
+        const semanas = semanasRecientes(obtenerFechaHoyGuatemala(), 8);
+        const [actual, refs, serie] = await Promise.all([
+          sumar(v.desde, v.hasta),
+          Promise.all(ref.ventanas.map(w => sumar(w.desde, w.hasta))),
+          Promise.all(semanas.map(w => sumar(w.desde, w.hasta))),
+        ]);
+        const referenciaQ = refs.length === 1 ? refs[0].valor_Q : promedio(refs.map(r => r.valor_Q));
+        return {
+          ok: true,
+          metrica: { clave: metrica, nombre: def.nombre, iva: def.iva, unidad: def.unidad, que_es: def.que_es },
+          periodo: {
+            nombre: periodo, desde: v.desde, hasta: v.hasta, rango_texto: textoVentana(v), en_curso: m.estado_periodo === 'en_curso',
+            valor_Q: actual.valor_Q, cantidad: actual.cantidad, ...(actual.extra ?? {}),
+          },
+          referencia: {
+            contra, criterio: ref.criterio,
+            ...(refs.length === 1
+              ? { desde: ref.ventanas[0].desde, hasta: ref.ventanas[0].hasta, rango_texto: textoVentana(ref.ventanas[0]), valor_Q: referenciaQ, cantidad: refs[0].cantidad }
+              : {
+                  rango_texto: `promedio de 4 semanas: ${textoVentana({ desde: ref.ventanas[3].desde, hasta: ref.ventanas[0].hasta })}`,
+                  valor_Q: referenciaQ,
+                  ventanas: ref.ventanas.map((w, i) => ({ desde: w.desde, hasta: w.hasta, rango_texto: textoVentana(w), valor_Q: refs[i].valor_Q, cantidad: refs[i].cantidad })),
+                }),
+          },
+          ...diferencia(actual.valor_Q, referenciaQ),
+          serie_semanal: semanas.map((w, i) => ({ semana: claveVentana(w), desde: w.desde, hasta: w.hasta, rango_texto: textoVentana(w), en_curso: w.en_curso, valor_Q: serie[i].valor_Q, cantidad: serie[i].cantidad })),
+          nota_serie: 'Semanas de lunes a domingo, de la más vieja a la actual. La última está en curso (va de lunes a hoy): no la compares como si estuviera completa.',
+        };
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e), metrica: { clave: metrica, nombre: def.nombre } };
+      }
+    },
+  }),
+
   getMesEnCursoConReferencia: tool({
     description:
       'CONCIENCIA DE CALENDARIO: en UNA llamada, facturado y cobrado del mes en curso hasta hoy + el mes anterior completo + ' +
