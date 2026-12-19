@@ -8,6 +8,7 @@ import { getSidebarBadges } from '@/lib/db/sidebar-kpis';
 import { getConsumoMensual } from '@/lib/db/uso-auros';
 import { empresaConfig } from '@/lib/config/empresa';
 import { rutaPermitidaParaRol, slugsConAcceso } from '@/lib/auth/roles';
+import { mensajesSinLeer } from '@/lib/auros/mensajes';
 
 export default async function AppLayout({
   children,
@@ -58,6 +59,7 @@ export default async function AppLayout({
       multiEmpresa={multiEmpresa}
       dueno={marca.dueno}
       esTelefono={esTelefono((await headers()).get('user-agent'))}
+      mensajesSinLeer={await mensajesSinLeer(email)}
     >{children}</AppShell>
   );
 }

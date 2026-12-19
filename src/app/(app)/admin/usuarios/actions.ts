@@ -21,6 +21,9 @@ import {
 } from '@/lib/auth/usuarios-clerk';
 import { DEPLOYS } from '@/lib/config/deploys';
 import { empresaConfig } from '@/lib/config/empresa';
+import { PERMISSIONS } from '@/lib/auth/permissions';
+import { INICIOS_MOVIL, type InicioMovil } from '@/lib/movil/secciones';
+import { guardarAjustesUsuario } from '@/lib/db/usuario-ajustes';
 
 type Resultado = { ok: true; mensaje: string } | { ok: false; error: string };
 
@@ -150,4 +153,28 @@ export async function revocarInvitacionAction(invitacionId: string): Promise<Res
   }
   revalidatePath('/admin/usuarios');
   return { ok: true, mensaje: `Invitación a ${inv.email} revocada.` };
+}
+
+/**
+ * AUROS MÓVIL (048): con qué arranca la app del teléfono y si el usuario puede enviar mensajes desde Auros.
+ * Es de ESTA empresa (vive en su base, no en Clerk): alcanza con ser admin acá. Solo para usuarios con acceso a
+ * esta empresa; el permiso de enviar además exige un rol con Auros.
+ */
+export async function guardarAjustesUsuarioAction(userId: string, ajustes: { inicioMovil: string; aurosEnviar: boolean }): Promise<Resultado> {
+  const ctx = await contexto();
+  if (!ctx.ok) return ctx;
+  const slug = empresaConfig().slug;
+  const destino = ctx.usuarios.find(u => u.id === userId && u.tipo === 'usuario');
+  const rol = destino?.accesos.find(a => a.empresa_slug === slug)?.rol;
+  if (!destino || !rol) return { ok: false, error: 'Ese usuario no tiene acceso a esta empresa.' };
+  if (!(INICIOS_MOVIL as readonly string[]).includes(ajustes.inicioMovil)) return { ok: false, error: 'Inicio del teléfono inválido.' };
+  const enviar = ajustes.aurosEnviar === true;
+  if (enviar && !PERMISSIONS[rol].aurosChat) return { ok: false, error: `El rol ${rol} no usa Auros: no se le puede dar el permiso de enviar mensajes.` };
+  try {
+    await guardarAjustesUsuario(destino.email, { inicioMovil: ajustes.inicioMovil as InicioMovil, aurosEnviar: enviar }, ctx.permiso.email);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  revalidatePath('/admin/usuarios');
+  return { ok: true, mensaje: `Ajustes de ${destino.email} guardados.` };
 }

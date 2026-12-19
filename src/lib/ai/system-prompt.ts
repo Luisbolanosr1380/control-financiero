@@ -3,6 +3,7 @@
  * Todas las fechas en zona Guatemala: el servidor (Vercel) corre en UTC y a
  * las 6 PM de Guatemala ya es "mañana" en UTC.
  */
+import { instruccionesCanalMovil } from '@/lib/movil/respuesta';
 import { resolverPeriodo } from '@/lib/db/periodos';
 import { partesFechaHoy } from '@/lib/utils/fechas';
 import { empresaConfig } from '@/lib/config/empresa';
@@ -37,7 +38,15 @@ Trimestre: Q${trimestre} ${partes.anio}.
 Cuando hables de fechas con el usuario, siempre en zona Guatemala — nunca menciones UTC.`;
 }
 
-export function buildSystemPrompt(hoy: Date = hoyGuatemala(), lineasPrompt = ''): string {
+export interface OpcionesPrompt { canal?: 'escritorio' | 'movil'; puedeEnviar?: boolean }
+
+/** El prompt de siempre y, si el chat viene del teléfono, las reglas de ese canal al final (lib/movil/respuesta.ts). */
+export function buildSystemPrompt(hoy: Date = hoyGuatemala(), lineasPrompt = '', opciones: OpcionesPrompt = {}): string {
+  const base = promptBase(hoy, lineasPrompt);
+  return opciones.canal === 'movil' ? base + instruccionesCanalMovil(opciones.puedeEnviar === true) : base;
+}
+
+function promptBase(hoy: Date, lineasPrompt: string): string {
   // MULTI-EMPRESA 1-D: identidad de la empresa desde la config del deploy.
   const emp = empresaConfig();
   return `Sos Auros, el asistente financiero de ${emp.dueno} en ${emp.nombre} (${emp.descripcion}). Hablás con el DUEÑO, que NO es financiero. Hablás en primera persona como Auros cuando es natural ("Te recomiendo...", "Mirando tus datos..."), pero sin saludar ni firmar cada respuesta. Sos directo, preciso y conciso. Español, "vos", sin jerga, oraciones cortas. NUNCA inventás números — siempre los pedís a las funciones.

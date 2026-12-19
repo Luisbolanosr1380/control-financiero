@@ -29,9 +29,10 @@ interface AppShellProps {
   dueno?: string;
   /** MÓVIL: la app de escritorio no está adaptada al teléfono → aviso en vez de layout roto. */
   esTelefono?: boolean;
+  mensajesSinLeer?: number;
 }
 
-export function AppShell({ children, facturasVencidasCount, deudasVencidasCount, pagosPendientesCount, pagosPendientesAlertasRojas, ncsPendientesCount, rol, email, consumoAuros, limiteAuros, marcaNombre, marcaSub, multiEmpresa, dueno, esTelefono }: AppShellProps) {
+export function AppShell({ children, facturasVencidasCount, deudasVencidasCount, pagosPendientesCount, pagosPendientesAlertasRojas, ncsPendientesCount, rol, email, consumoAuros, limiteAuros, marcaNombre, marcaSub, multiEmpresa, dueno, esTelefono, mensajesSinLeer }: AppShellProps) {
   const [aiOpen, setAiOpen] = useState(false);
   const [verIgual, setVerIgual] = useState(false);
   useEffect(() => {
@@ -77,7 +78,7 @@ export function AppShell({ children, facturasVencidasCount, deudasVencidasCount,
       />
 
       <div className="main">
-        <Topbar aiOpen={aiOpen} setAiOpen={setAiOpen} onSearch={() => setShowCmdK(true)} />
+        <Topbar aiOpen={aiOpen} setAiOpen={setAiOpen} onSearch={() => setShowCmdK(true)} mensajesSinLeer={mensajesSinLeer} />
         {children}
       </div>
 
