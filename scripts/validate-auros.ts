@@ -8,9 +8,10 @@
  *     getHistorialEdicionesFactura ya no pide el record ID de Airtable.
  *  B. HIT, datos sembrados (prefijo AUR-, se limpian): Por facturar · Agenda (dos clientes, una empresa sin mapear, un
  *     detalle, pruebas de 90, 45 y 10 días y una sin tarifa, un proceso sin terminar), un factoraje con una factura
- *     cedida, un paquete prepagado, una promesa de pago con su gestión y la meta del mes.
+ *     cedida, un paquete prepagado, una promesa de pago con su gestión, la meta del mes y gastos (dos proveedores, un
+ *     centro de costo, pagados, por pagar, vencidos y anulados).
  *
- *  C. Con --modelo: 36 preguntas reales por el modelo de producción con esos datos sembrados; para cada una, la herramienta
+ *  C. Con --modelo: 45 preguntas reales por el modelo de producción con esos datos sembrados; para cada una, la herramienta
  *     esperada y el número esperado en la respuesta (calculado aparte con la función de la pantalla).
  *
  * Uso: npx tsx --conditions=react-server scripts/validate-auros.ts hit [--modelo [--respuestas] [--pregunta=texto]] [--solo-limpiar]
@@ -56,6 +57,12 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     'cada una llama a la función de su pantalla (Por facturar, Atrasados por mes, detalles, factoraje, paquetes, cartera con seguimiento, historial de la factura, meta)');
   ok(/noFactura: z\.string\(\)\.describe\('Número de la factura/.test(tools) && !/Record ID de la factura en Airtable/.test(tools) && !/Requiere el record ID de Airtable/.test(tools), 'getHistorialEdicionesFactura pide el número de factura; ya no el record ID de Airtable');
 
+  const tg = leer('src/lib/ai/tools-gastos.ts'), dg = leer('src/lib/db/gastos.ts');
+  const GASTOS = ['gastosDelMes', 'gastosPorProveedor', 'gastosPorCC', 'cxpPendientes', 'cxpVencidas'];
+  ok(GASTOS.every(n => new RegExp(`\\n  ${n}: tool\\(`).test(tg)) && /\.\.\.toolsGastos,/.test(tools) && !GASTOS.some(n => new RegExp(`\\n  ${n}: tool\\(`).test(tools)), `las ${GASTOS.length} herramientas de gastos salen de tools-gastos.ts: ${GASTOS.join(', ')}`);
+  ok(!/from '[^']*airtable/i.test(tg + dg) && !/from '\.\/airtable'|airtable\(/.test(dg) && /fetchAll<.+>\('gastos'/.test(dg) && /CXP_DIAS_DEFAULT/.test(dg), 'los gastos se leen de Supabase (ya no de Airtable), con el plazo por defecto de /tesoreria para las cuentas por pagar');
+  ok(!/\.(insert|update|upsert|delete)\(|\.rpc\(/.test(tg + dg) && !/centroCostoId|proveedorId|recordId/.test(tg), 'solo lectura; las herramientas piden nombre o NIT, ningún ID interno');
+
   /* ───────────── B. HIT ───────────── */
   console.log(`\nB. ${base.toUpperCase()} con datos sembrados`);
   const { supabase } = await import('../src/lib/supabase/client');
@@ -91,11 +98,13 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     const cob = await ids('cobros_clientes', 'referencia', `${TAG}%`);
     if (cob.length) await sb.from('cobros_clientes').delete().in('id', cob);
     await sb.from('gastos').delete().eq('descripcion', TAG);
+    await sb.from('proveedores').delete().like('nombre', `${TAG}%`);
+    await sb.from('centros_costo').delete().like('nombre', `${TAG}%`);
     const fac = await ids('facturas_clientes', 'no_factura', `${TAG}%`);
     if (fac.length) await sb.from('facturas_clientes').delete().in('id', fac);
     if (cli.length) await sb.from('clientes').delete().in('id', cli);
     await sb.from('meta_mensual').delete().eq('creado_por', ACTOR);
-    const quedan = await Promise.all([ids('facturacion_expediente', 'id_externo', `${PREFIJO}%`), ids('clientes', 'razon_social', `${TAG}%`), ids('facturas_clientes', 'no_factura', `${TAG}%`), ids('deudas', 'nombre_deuda', `${TAG}%`), ids('acreedores', 'nombre_acreedor', `${TAG}%`), ids('cobros_clientes', 'referencia', `${TAG}%`), ids('gastos', 'descripcion', TAG)]);
+    const quedan = await Promise.all([ids('facturacion_expediente', 'id_externo', `${PREFIJO}%`), ids('clientes', 'razon_social', `${TAG}%`), ids('facturas_clientes', 'no_factura', `${TAG}%`), ids('deudas', 'nombre_deuda', `${TAG}%`), ids('acreedores', 'nombre_acreedor', `${TAG}%`), ids('cobros_clientes', 'referencia', `${TAG}%`), ids('gastos', 'descripcion', TAG), ids('proveedores', 'nombre', `${TAG}%`), ids('centros_costo', 'nombre', `${TAG}%`)]);
     const otros = await Promise.all([sb.from('paquete').select('id', { count: 'exact', head: true }).in('nit', NITS), sb.from('detalle_facturacion').select('id', { count: 'exact', head: true }).in('nit', NITS), sb.from('tarifario').select('id', { count: 'exact', head: true }).in('nit', NITS), sb.from('cliente_externo').select('empresa_id_externo', { count: 'exact', head: true }).in('empresa_id_externo', EMPRESAS), sb.from('meta_mensual').select('mes', { count: 'exact', head: true }).eq('creado_por', ACTOR)]);
     return quedan.reduce((s, x) => s + x.length, 0) + otros.reduce((s, x) => s + (x.count ?? 0), 0);
   };
@@ -103,7 +112,9 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
   await limpiar();
 
   try {
-    const antes = { resumen: await ej('porFacturarResumen'), detalles: await ej('detallesPendientes'), factoraje: await ej('factorajesVigentes'), promesas: await ej('promesasDePago'), proceso: await ej('enProceso') };
+    const RANGO60 = { periodo: 'rango', desde: dia(-60), hasta: hoy };
+    const vacio = (x: R) => typeof x.aviso === 'string' && /NING/.test(x.aviso);
+    const antes = { gMes: await ej('gastosDelMes'), gHoy: await ej('gastosDelMes', { periodo: 'hoy' }), gCC: await ej('gastosPorCC', RANGO60), cxp: await ej('cxpPendientes'), cxpV: await ej('cxpVencidas'), resumen: await ej('porFacturarResumen'), detalles: await ej('detallesPendientes'), factoraje: await ej('factorajesVigentes'), promesas: await ej('promesasDePago'), proceso: await ej('enProceso') };
 
     /* ── siembra ── */
     const cliId: Record<string, string> = {};
@@ -142,7 +153,17 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     // cobros y gastos de hoy, de ayer y de la semana pasada: para que el banco tenga números distintos de cero que comprobar
     const semPas = P.sumarDiasIso(P.lunesDe(hoy), -4);
     for (const [i, [f, q]] of ([[hoy, 700], [dia(-1), 500], [semPas, 400]] as Array<[string, number]>).entries()) await must(sb.from('cobros_clientes').insert({ airtable_id: `sbwaurbc${i}${Date.now().toString(36)}`, factura_id: f1Id, fecha_cobro: f, monto_cobrado: q, metodo: 'Transferencia', moneda: 'GTQ', tipo_cambio: 1, estado_cobro: 'Activo', referencia: `${TAG}-C${i}` }), 'cobros_clientes');
-    for (const [f, q, b] of [[hoy, 224, 200], [semPas, 336, 300]] as Array<[string, number, number]>) await must(sb.from('gastos').insert({ fecha: f, monto: q, base: b, iva: q - b, metodo_pago: 'Contado', estado: 'Pagado', descripcion: TAG }), 'gastos');
+    // gastos: dos proveedores y un centro de costo; dos pagados, dos por pagar (uno vencido, uno sin vencimiento) y uno anulado
+    const prov: Record<string, string> = {};
+    for (const [k, nit] of [['UNO', '99990081K'], ['DOS', '99990082K']]) prov[k] = (await must(sb.from('proveedores').insert({ nombre: `${TAG} PROVEEDOR ${k}`, nit }).select('id').single(), 'proveedores') as { id: string }).id;
+    const ccId = (await must(sb.from('centros_costo').insert({ nombre: `${TAG} CENTRO`, codigo_cc: 'AURB' }).select('id').single(), 'centros_costo') as { id: string }).id;
+    /** [fecha, total, base, estado, proveedor, con centro de costo, vencimiento] */
+    const GASTOS_S: Array<[string, number, number, string, string, boolean, string | null]> = [
+      [hoy, 224, 200, 'Pagado', 'UNO', true, null], [semPas, 336, 300, 'Pagado', 'UNO', true, null],
+      [dia(-50), 1120, 1000, 'Por pagar', 'DOS', true, dia(-10)], [dia(-5), 560, 500, 'Por pagar', 'DOS', false, null],
+      [hoy, 999, 999, 'Anulado', 'UNO', true, null],
+    ];
+    for (const [f, q, b, est, pr, cc, vence] of GASTOS_S) await must(sb.from('gastos').insert({ fecha: f, monto: q, base: b, iva: q - b, metodo_pago: est === 'Pagado' ? 'Contado' : 'Plazo', estado: est, descripcion: TAG, proveedor_id: prov[pr], centro_costo_id: cc ? ccId : null, fecha_vencimiento: vence }), 'gastos');
     const ev = (tipo: string, extra: R) => ({ cliente_id: cliId.A, tipo, origen: 'manual', fecha: `${dia(-1)}T15:00:00.000Z`, creado_por: ACTOR, facturas: [`${TAG}-F1`], ...extra });
     await must(sb.from('cobranza_evento').insert([ev('gestion', { canal: 'llamada', resultado: 'promesa', comentario: 'Prometen transferencia', contacto_texto: 'Contacto de prueba', proximo_seguimiento: dia(3) }), ev('promesa', { monto: 5600, fecha_promesa: dia(3), promesa_estado: 'pendiente' })]), 'cobranza_evento');
     const A2 = await import('../src/lib/db/acreedores'), D = await import('../src/lib/db/deudas'), F = await import('../src/lib/db/factoraje');
@@ -157,7 +178,7 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     const META = await import('../src/lib/db/meta');
     const mes = hoy.slice(0, 7), teniaMeta = !!(await META.getEstadoMeta(mes)).meta;
     if (!teniaMeta) await must(sb.from('meta_mensual').insert({ mes: `${mes}-01`, monto_sin_iva: 500000, notas: TAG, creado_por: ACTOR }), 'meta_mensual');
-    console.log(`  · sembrado: 8 procesos de la Agenda (7 terminados, 1 en proceso), 1 detalle, 2 facturas, 3 cobros, 2 gastos, 1 promesa, 1 factoraje, 1 paquete${teniaMeta ? '' : ', la meta del mes'}`);
+    console.log(`  · sembrado: 8 procesos de la Agenda (7 terminados, 1 en proceso), 1 detalle, 2 facturas, 3 cobros, 5 gastos (2 proveedores, 1 centro de costo), 1 promesa, 1 factoraje, 1 paquete${teniaMeta ? '' : ', la meta del mes'}`);
 
     /* ── Por facturar · Agenda ── */
     console.log('\n  B1. Por facturar · Agenda');
@@ -261,6 +282,47 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     const mtV = await ej('metaDelMes', { mes: '2099-01' });
     ok(mtV.ok === false && mtV.motivo === 'sin_meta' && mtV.meta_sin_iva_Q === undefined, 'metaDelMes de un mes sin meta → «sin meta», sin número');
 
+    /* ── Gastos y cuentas por pagar ── */
+    console.log('\n  B4. Gastos y cuentas por pagar');
+    const GA = await import('../src/lib/db/gastos');
+    const vivos = GASTOS_S.filter(g => g[3] !== 'Anulado'), sumaS = (xs: typeof GASTOS_S, i: 1 | 2 = 1) => xs.reduce((t, g) => t + g[i], 0);
+    const delMes = vivos.filter(g => g[0].slice(0, 7) === hoy.slice(0, 7) && g[0] <= hoy);
+    const gMes = await ej('gastosDelMes'), mesFn = await GA.getGastosEntre(`${hoy.slice(0, 7)}-01`, hoy);
+    caso('¿Cuánto gastamos este mes?', 'gastosDelMes', gMes.ok && d(gMes.gastos, antes.gMes.gastos) === delMes.length && d(gMes.total_con_iva_Q, antes.gMes.total_con_iva_Q) === sumaS(delMes) && d(gMes.sin_iva_Q, antes.gMes.sin_iva_Q) === sumaS(delMes, 2) && gMes.total_con_iva_Q === mesFn.totalQ && gMes.desde === `${hoy.slice(0, 7)}-01` && gMes.hasta === hoy && gMes.en_curso === true,
+      `+${delMes.length} gastos, +${Q(sumaS(delMes))} con IVA, +${Q(sumaS(delMes, 2))} sin IVA (el anulado no cuenta); ${gMes.rango_texto}`);
+    /** Si HIT no tenía ningún gasto antes de sembrar, las cuatro lecturas de «antes» traían el aviso; si tenía, ninguna. */
+    const cx0 = () => { const a = [antes.gMes, antes.gHoy, antes.gCC, antes.cxp, antes.cxpV].map(vacio); return a.every(Boolean) || !a.some(Boolean); };
+    const gHoy = await ej('gastosDelMes', { periodo: 'hoy' });
+    caso('¿Cuánto gastamos hoy?', 'gastosDelMes', gHoy.ok && d(gHoy.gastos, antes.gHoy.gastos) === 1 && d(gHoy.total_con_iva_Q, antes.gHoy.total_con_iva_Q) === 224 && d(gHoy.pagado_Q, antes.gHoy.pagado_Q) === 224 && gHoy.desde === hoy && gHoy.hasta === hoy, `+1 gasto, +${Q(224)} con IVA, pagado`);
+    const gOct = await ej('gastosDelMes', { anio: Number(dia(-50).slice(0, 4)), mes: Number(dia(-50).slice(5, 7)) });
+    ok(gOct.ok && gOct.desde === `${dia(-50).slice(0, 7)}-01` && gOct.en_curso === (dia(-50).slice(0, 7) === hoy.slice(0, 7)) && gOct.detalle.some((x: R) => x.proveedor === `${TAG} PROVEEDOR DOS` && x.total_con_iva_Q === 1120 && x.estado === 'Por pagar'), `gastosDelMes(anio, mes) de ${dia(-50).slice(0, 7)}: trae el gasto de ${Q(1120)} con su proveedor y su estado`);
+    const gP = await ej('gastosPorProveedor', { proveedor: 'banco proveedor uno' }), gPn = await ej('gastosPorProveedor', { proveedor: '9999008-1K' });
+    caso('¿Cuánto le he gastado al proveedor UNO?', 'gastosPorProveedor', gP.ok && gP.gastos === 2 && gP.total_con_iva_Q === 560 && gP.sin_iva_Q === 500 && gP.por_pagar_Q === 0 && gP.ultimo_gasto === hoy && gP.primer_gasto === semPas && gPn.ok && gPn.proveedor === gP.proveedor && gPn.total_con_iva_Q === 560,
+      `2 gastos, ${Q(560)} con IVA (${Q(500)} sin IVA), nada por pagar; igual por nombre parcial que por NIT`);
+    const gPd = await ej('gastosPorProveedor', { proveedor: 'PROVEEDOR DOS', periodo: 'ultimos_7_dias' });
+    ok(gPd.ok && gPd.gastos === 1 && gPd.total_con_iva_Q === 560 && gPd.por_pagar_Q === 560 && gPd.desde === dia(-6), `gastosPorProveedor con periodo: del proveedor DOS, solo el de los últimos 7 días (${Q(560)}, por pagar)`);
+    const gPa = await ej('gastosPorProveedor', { proveedor: `${TAG} proveedor` }), gPx = await ej('gastosPorProveedor', { proveedor: 'zz no existe zz' });
+    ok(gPa.ok === false && gPa.motivo === 'varios_proveedores_coinciden' && gPa.candidatos.length === 2 && gPx.ok === false && gPx.motivo === 'proveedor_sin_gastos' && gPx.total_con_iva_Q === undefined, 'proveedor ambiguo → candidatos; proveedor sin gastos → lo dice, sin número');
+    const en60 = vivos.filter(g => g[0] >= dia(-60));
+    const gC = await ej('gastosPorCC', { centroCosto: 'AURB', ...RANGO60 }), gCn = await ej('gastosPorCC', { centroCosto: 'banco centro', ...RANGO60 }), gCt = await ej('gastosPorCC', RANGO60);
+    const sinCentro = (x: R) => (x.por_centro_de_costo as R[]).find(c => c.nombre === GA.SIN_CENTRO)?.total_con_iva_Q ?? 0;
+    caso('¿Cuánto gastó el centro de costo AUR en los últimos 60 días?', 'gastosPorCC', gC.ok && gC.centro_de_costo === `${TAG} CENTRO` && gC.gastos === 3 && gC.total_con_iva_Q === sumaS(en60.filter(g => g[5])) && gC.total_con_iva_Q === 1680 && gC.por_pagar_Q === 1120 && gCn.ok && gCn.total_con_iva_Q === 1680,
+      `3 gastos, ${Q(1680)} con IVA (${Q(1120)} por pagar); igual por código que por nombre`);
+    caso('¿En qué centro de costo gastamos más?', 'gastosPorCC', gCt.ok && (gCt.por_centro_de_costo as R[]).find(c => c.nombre === `${TAG} CENTRO`)?.total_con_iva_Q === 1680 && d(sinCentro(gCt), sinCentro(antes.gCC)) === 560 && d(gCt.total_con_iva_Q, antes.gCC.total_con_iva_Q) === sumaS(en60),
+      `desglose de todos: el centro sembrado con ${Q(1680)}, «sin centro de costo» +${Q(560)}, total +${Q(sumaS(en60))}`);
+    ok(gMes.aviso === undefined && cx0() , 'con gastos cargados no hay aviso de «módulo vacío»; sin ninguno, cada herramienta lo avisa en vez de dar un cero pelado');
+    const gCx = await ej('gastosPorCC', { centroCosto: 'zz no existe zz' });
+    ok(gCx.ok === false && gCx.motivo === 'centro_de_costo_sin_gastos' && gCx.total_con_iva_Q === undefined, 'centro de costo sin gastos → lo dice, sin número');
+    const cx = await ej('cxpPendientes', { limite: 80 }), cxV = await ej('cxpVencidas', { limite: 80 });
+    const T = await import('../src/lib/tesoreria/fuentes');
+    const teso = (await T.getEventosCaja(hoy, dia(6))).supuestos.cxp;
+    const fila3 = (cx.detalle as R[]).find(x => x.proveedor === `${TAG} PROVEEDOR DOS` && x.total_con_iva_Q === 1120), fila4 = (cx.detalle as R[]).find(x => x.proveedor === `${TAG} PROVEEDOR DOS` && x.total_con_iva_Q === 560);
+    caso('¿Cuánto les debo a proveedores?', 'cxpPendientes', cx.ok && d(cx.cuentas, antes.cxp.cuentas) === 2 && d(cx.total_con_iva_Q, antes.cxp.total_con_iva_Q) === 1680 && d(cx.con_vencimiento_estimado, antes.cxp.con_vencimiento_estimado) === 1 && cx.total_con_iva_Q === teso.monto && cx.cuentas === teso.gastos && cx.con_vencimiento_estimado === teso.sinVencimiento
+      && fila3?.dias_para_vencer === -10 && fila3?.vencimiento_estimado === false && fila4?.vence === dia(25) && fila4?.dias_para_vencer === 25 && fila4?.vencimiento_estimado === true,
+      `+2 cuentas, +${Q(1680)} con IVA (= cuentas por pagar de /tesoreria: ${teso.gastos} · ${Q(teso.monto)}); una vencida hace 10 días y otra sin vencimiento, estimada a 30 días`);
+    caso('¿Qué les debo a proveedores que ya venció?', 'cxpVencidas', cxV.ok && d(cxV.vencidas, antes.cxpV.vencidas) === 1 && d(cxV.vencido_con_iva_Q, antes.cxpV.vencido_con_iva_Q) === 1120 && cxV.vencido_con_iva_Q === cx.vencido_con_iva_Q && (cxV.detalle as R[]).every(x => x.dias_para_vencer < 0) && !(cxV.detalle as R[]).some(x => x.total_con_iva_Q === 560 && x.proveedor === `${TAG} PROVEEDOR DOS`),
+      `+1 vencida, +${Q(1120)} con IVA; la que no venció no aparece`);
+
     /* ───────────── C. Las preguntas, por el modelo ───────────── */
     if (process.argv.includes('--modelo')) {
       console.log('\nC. El banco por el modelo de producción (con los datos sembrados)');
@@ -284,7 +346,8 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
         detalles: [(await ej('detallesPendientes')).total_con_iva_Q as number],
         factoraje: [(await F.getFactorajes()).filter(x => x.saldoPendiente > 0.01).reduce((t, x) => t + x.saldoPendiente, 0)],
         meta: tarjeta ? [tarjeta.meta, tarjeta.facturado, tarjeta.faltan] : [], faltan: tarjeta ? [tarjeta.faltan] : [],
-        deuda: [] as number[],
+        gMes: [mesFn.totalQ, mesFn.sinIvaQ], gHoyN: await GA.getGastosEntre(hoy, hoy).then(x => [x.totalQ, x.sinIvaQ]),
+        cxp: await GA.getCxpPendientes(hoy).then(x => [x.totalQ]), cxpV: await GA.getCxpPendientes(hoy).then(x => [x.vencidoQ]),
       };
       interface Pregunta { q: string; tools: string[]; args?: R; num?: number[]; texto?: string }
       const A = CL.A.nombre, G = CL.C.nombre, F1 = `${TAG}-F1`;
@@ -301,7 +364,7 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
         { q: '¿Cuánto gastamos esta semana comparado con la semana pasada?', tools: ['compararPeriodos'], args: { metrica: 'gastos', periodo: 'semana_actual' }, num: E.gastSemana },
         { q: '¿Cuánto cobramos ayer?', tools: ['getCobrosPorPeriodo', 'getKPIs'], args: { periodo: 'ayer' }, num: E.cobAyer },
         { q: '¿Cuánto cobré la semana pasada?', tools: ['getCobrosPorPeriodo', 'getKPIs'], args: { periodo: 'semana_pasada' }, num: E.cobSemPasada },
-        { q: '¿Cuánto facturamos en los últimos 7 días?', tools: ['getKPIs', 'getFacturadoPorPeriodo', 'getReporteFacturacion'], args: { periodo: 'ultimos_7_dias' }, num: E.fact7 },
+        { q: '¿Cuánto facturamos en los últimos 7 días?', tools: ['getKPIs', 'getFacturadoPorPeriodo', 'getReporteFacturacion', 'compararPeriodos'], args: { periodo: 'ultimos_7_dias' }, num: E.fact7 },
         { q: '¿Cuánto se facturó ayer?', tools: ['getKPIs', 'getFacturadoPorPeriodo', 'getReporteFacturacion'], args: { periodo: 'ayer' }, num: E.factAyer },
         { q: 'Dame el desglose de lo que tengo por facturar: listo, sin tarifa y sin mapear', tools: ['porFacturarResumen'], num: E.porFacturar },
         { q: '¿Cuánto llevo atrasado de facturar?', tools: ['porFacturarResumen', 'atrasadosPorMes', 'resumenHoy'] },
@@ -324,6 +387,15 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
         { q: '¿Cómo voy contra la meta del mes?', tools: ['metaDelMes'], num: E.meta },
         { q: '¿Cuánto me falta para llegar a la meta?', tools: ['metaDelMes'], num: E.faltan },
         { q: '¿Cuánto debo en total?', tools: ['getKPIsDeudas'] },
+        { q: '¿Cuánto gastamos este mes?', tools: ['gastosDelMes'], num: E.gMes },
+        { q: '¿Cuánto gastamos hoy?', tools: ['gastosDelMes', 'resumenHoy'], args: { periodo: 'hoy' }, num: E.gHoyN },
+        { q: '¿En qué se nos fue la plata este mes?', tools: ['gastosDelMes', 'gastosPorCC'], num: E.gMes },
+        { q: `¿Cuánto le he gastado a ${TAG} PROVEEDOR UNO?`, tools: ['gastosPorProveedor'], num: [560, 500] },
+        { q: `¿Qué gastos tengo del proveedor con NIT 99990082K?`, tools: ['gastosPorProveedor'], num: [1680, 1500] },
+        { q: `¿Cuánto gastó el centro de costo ${TAG} CENTRO en los últimos 30 días?`, tools: ['gastosPorCC'], args: { periodo: 'ultimos_30_dias' }, num: [560, 500] },
+        { q: '¿Qué centro de costo gastó más este mes?', tools: ['gastosPorCC', 'gastosDelMes'] },
+        { q: '¿Cuánto les debo a proveedores?', tools: ['cxpPendientes'], num: E.cxp },
+        { q: '¿Qué gastos por pagar ya están vencidos?', tools: ['cxpVencidas', 'cxpPendientes'], num: E.cxpV },
         { q: '¿Cuántas visitas tuvo nuestra página web ayer?', tools: [] },
       ];
       const soloUna = process.argv.find(x => x.startsWith('--pregunta='))?.slice(11);
