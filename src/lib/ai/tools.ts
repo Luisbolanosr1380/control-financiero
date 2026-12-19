@@ -75,6 +75,7 @@ import { resolverPeriodo, enRango, PERIODOS_NOMBRES, type PeriodoNombre, type Pe
 import { CONTRAS, claveVentana, diferencia, promedio, referenciaDe, semanasRecientes, textoVentana, ventanaMedida } from '@/lib/ai/comparar-periodos';
 import { METRICAS, DEFINICION_METRICA, cargarMetrica } from '@/lib/resumen/metricas-periodo';
 import { cargarResumenHoy } from '@/lib/resumen/hoy';
+import { toolsOperacion } from '@/lib/ai/tools-operacion';
 import type { Invoice, InvoiceStatus } from '@/lib/types';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
 import { type VentanasCalendario } from '@/lib/ai/contexto-calendario';
@@ -175,6 +176,9 @@ export const aiTools = {
     parameters: z.object({}),
     execute: async () => cargarResumenHoy(),
   }),
+
+  // Bloque 2 de «Auros al día»: Por facturar · Agenda, detalles, factoraje, paquetes, cobranza y meta (tools-operacion.ts).
+  ...toolsOperacion,
 
   compararPeriodos: tool({
     description:
@@ -615,8 +619,8 @@ export const aiTools = {
   getGestionesCobro: tool({
     description:
       'Bitácora de gestiones de cobro (llamadas/WhatsApp/emails de cobranza) con promesas de pago. ' +
-      'USAR para "¿qué clientes prometieron pagar esta semana?", "¿cuánto tenemos prometido para los próximos N días?", ' +
-      '"¿a quién no hemos llamado?", "¿qué promesas están vencidas?", "historial de gestiones de X". ' +
+      'USAR para "¿a quién no hemos llamado?", "¿qué clientes están sin gestionar?", "historial de gestiones del cliente X". ' +
+      'Para promesas de pago con su monto usar promesasDePago; para el historial de UNA factura, seguimientoFactura. ' +
       'vista="promesas": promesas de pago en un rango de días. vista="sin_gestion": facturas pendientes cuyo cliente ' +
       'no tiene gestión reciente. vista="historial": últimas gestiones registradas (todas o de un cliente).',
     parameters: z.object({
@@ -1697,14 +1701,21 @@ export const aiTools = {
       'NO incluye anulaciones ni cobros — solo ediciones del módulo F-044. ' +
       'USAR cuando el usuario pregunte: "¿quién editó la factura X?", "¿cuándo se cambió el número?", ' +
       '"¿cuál era el número original?", "¿qué cambios tiene esta factura?". ' +
-      'Requiere el record ID de Airtable (rec...).',
+      'Se pide por NÚMERO DE FACTURA (el que ve el usuario).',
     parameters: z.object({
-      facturaId: z.string().describe('Record ID de la factura en Airtable (rec...).'),
+      noFactura: z.string().describe('Número de la factura, tal como aparece en el sistema.'),
     }),
-    execute: async (input) => {
-      const entradas = await getHistorialEdicionesFactura(input.facturaId);
+    execute: async ({ noFactura }) => {
+      const nf = noFactura.trim();
+      const iguales = (a: string) => a.trim().toLowerCase() === nf.toLowerCase();
+      const factura = (await getFacturas()).find(i => iguales(i.noFactura ?? ''));
+      if (!factura) return { ok: false, motivo: 'factura_no_encontrada', nota: `No hay ninguna factura con el número ${nf}.` };
+      const entradas = await getHistorialEdicionesFactura(factura.id);
       return {
-        facturaId: input.facturaId,
+        ok: true,
+        noFactura: factura.noFactura,
+        fecha: factura.fechaEmision,
+        estado: factura.status,
         cantidad: entradas.length,
         entradas,
       };
