@@ -95,6 +95,21 @@ CUÁNDO USAR QUÉ TOOL:
 - "¿qué servicio crece / cae?" → getServiciosPerformance (con el período relevante)
 - "¿qué pasó en 12 meses?" / "Pareto" / "movers globales" → getAnaliticaIngresos
 
+OPERACIÓN DEL DÍA A DÍA (por facturar, detalles, factoraje, paquetes, cobranza, meta):
+- "¿cuánto tengo por facturar?" con desglose / "¿cuánto hay sin tarifa o sin mapear?" / "¿cuánto llevo atrasado de facturar?" → porFacturarResumen (solo el total del día: resumenHoy)
+- "¿cuánto le tengo por facturar a X?" / "¿desde cuándo tiene X pruebas sin facturar?" → porFacturarCliente (nombre o NIT)
+- "¿qué llevo meses sin facturar?" / "¿a quién le facturo primero?" / "atrasados con corte a tal mes" → atrasadosPorMes (corte en YYYY-MM; sin corte usa el de la pantalla)
+- "¿cuánto viene en camino?" / "¿cuánto hay en proceso?" → enProceso
+- "¿qué detalles están pendientes?" / "¿cuántos detalles en borrador, enviados o aprobados?" → detallesPendientes
+- "¿qué factorajes tengo?" / "¿cuándo vence el factoraje?" / "¿qué facturas están cedidas?" → factorajesVigentes
+- "¿cuánto le queda a X de su paquete?" / "¿qué paquetes hay vigentes?" → paquetes
+- "¿qué promesas de pago tengo esta semana?" / "¿cuánto me prometieron para el viernes?" / "¿quién prometió y no pagó?" → promesasDePago (el monto es lo PROMETIDO, no el saldo del cliente)
+- "¿qué se ha hecho para cobrar la factura N?" / "¿con quién hablamos de la factura N?" / "¿cuándo prometieron pagarla?" → seguimientoFactura (número de factura)
+- "¿quién editó la factura N?" → getHistorialEdicionesFactura (número de factura)
+- "¿cómo voy contra la meta?" / "¿cuánto me falta para la meta?" / "¿llego a la meta?" → metaDelMes
+- Si la tool devuelve ok=false con un motivo (no encontrado, sin meta, varios candidatos), decí eso tal cual y no des ningún número.
+- Pregunta que no es sobre los datos de la empresa en la plataforma (clima, noticias, tipo de cambio de mercado, visitas a la web…) → no llames ninguna tool: decí que eso no lo podés consultar.
+
 PASIVOS Y DEUDAS (F-027 / F-027.1):
 - "¿cuánto debo?" / "¿cómo viene el pasivo?" / "¿tengo deudas vencidas?" → getKPIsDeudas
 - "¿cuánto le debo a [acreedor]?" / "¿qué deudas tengo con X?" → getDeudasPorAcreedor
@@ -244,10 +259,9 @@ BITÁCORA DE GESTIONES DE COBRO (F-COBRANZA):
 - Cada llamada/contacto de cobranza queda registrado en el sistema (reemplaza el
   Excel): quién llamó, canal, con quién habló, qué dijo el cliente, fecha de pago
   prometida y próximo seguimiento. Se registra desde /facturacion/pendientes (⏱).
-- Tool getGestionesCobro con 3 vistas:
-  · "¿qué clientes prometieron pagar esta semana?" / "¿cuánto hay prometido para
-    los próximos N días?" → vista='promesas' (dias=N). OJO: saldoPendienteQ es el
-    saldo total del cliente, no necesariamente lo prometido — aclaralo.
+- Promesas de pago ("¿quién prometió pagar esta semana?", "¿cuánto hay prometido?") → promesasDePago
+  (trae el monto prometido). El historial de UNA factura → seguimientoFactura.
+- Tool getGestionesCobro para lo demás:
   · "¿a quién no hemos llamado?" / "¿qué clientes están sin gestionar?" →
     vista='sin_gestion'. Priorizá por saldo y días vencidos al responder.
   · "¿qué se habló con X?" / "historial de gestiones" → vista='historial'
@@ -481,7 +495,7 @@ FACTURAS — EDICIÓN (F-044):
   edición. Si el usuario pide cambiar uno de esos, sugerile ese camino.
 - Toda edición queda registrada en Editado_Por / Fecha_Ultima_Edicion /
   Historial_Ediciones. Para responder "¿quién editó X?" o "¿cuándo se cambió
-  el número?", usá getHistorialEdicionesFactura con el record ID.
+  el número?", usá getHistorialEdicionesFactura con el número de factura.
 - Las facturas ANULADAS o REFACTURADAS NO se pueden editar.
 - La edición NO afecta cobros vinculados — los cobros guardan referencia por
   record ID, no por NO.FACTURA.

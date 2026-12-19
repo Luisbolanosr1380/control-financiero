@@ -1,5 +1,5 @@
 /**
- * AUROS AL DÍA — banco de preguntas (validador). Bloque 2: las herramientas sobre lo construido desde noviembre.
+ * AUROS AL DÍA — banco de preguntas (validador).
  *
  * Para cada pregunta: la herramienta que la responde y el número esperado, calculado aparte (lo sembrado y la función
  * de `src/lib/db` que usa la pantalla).
@@ -10,12 +10,17 @@
  *     detalle, pruebas de 90, 45 y 10 días y una sin tarifa, un proceso sin terminar), un factoraje con una factura
  *     cedida, un paquete prepagado, una promesa de pago con su gestión y la meta del mes.
  *
- * Uso: npx tsx --conditions=react-server scripts/validate-auros.ts hit [--solo-limpiar]
+ *  C. Con --modelo: 36 preguntas reales por el modelo de producción con esos datos sembrados; para cada una, la herramienta
+ *     esperada y el número esperado en la respuesta (calculado aparte con la función de la pantalla).
+ *
+ * Uso: npx tsx --conditions=react-server scripts/validate-auros.ts hit [--modelo [--respuestas] [--pregunta=texto]] [--solo-limpiar]
  */
 import fs from 'node:fs';
 import { soloHit } from './_solo-hit';
 import type { ExpedienteAgenda } from '../src/lib/facturacion-agenda/tipos';
 import type { Tarifa } from '../src/lib/tarifario/lookup';
+import type { PeriodoNombre } from '../src/lib/db/periodos';
+import type { Sumador } from '../src/lib/resumen/metricas-periodo';
 
 const base = soloHit('validate-auros.ts', process.argv[2]);   // escribe: solo HIT, pedido explícito (scripts/_solo-hit.ts)
 let pass = 0, fail = 0;
@@ -83,11 +88,14 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     if (deu.length) { await sb.from('factoraje_facturas').delete().in('deuda_id', deu); await sb.from('deudas').delete().in('id', deu); }
     const acr = await ids('acreedores', 'nombre_acreedor', `${TAG}%`);
     if (acr.length) await sb.from('acreedores').delete().in('id', acr);
+    const cob = await ids('cobros_clientes', 'referencia', `${TAG}%`);
+    if (cob.length) await sb.from('cobros_clientes').delete().in('id', cob);
+    await sb.from('gastos').delete().eq('descripcion', TAG);
     const fac = await ids('facturas_clientes', 'no_factura', `${TAG}%`);
     if (fac.length) await sb.from('facturas_clientes').delete().in('id', fac);
     if (cli.length) await sb.from('clientes').delete().in('id', cli);
     await sb.from('meta_mensual').delete().eq('creado_por', ACTOR);
-    const quedan = await Promise.all([ids('facturacion_expediente', 'id_externo', `${PREFIJO}%`), ids('clientes', 'razon_social', `${TAG}%`), ids('facturas_clientes', 'no_factura', `${TAG}%`), ids('deudas', 'nombre_deuda', `${TAG}%`), ids('acreedores', 'nombre_acreedor', `${TAG}%`)]);
+    const quedan = await Promise.all([ids('facturacion_expediente', 'id_externo', `${PREFIJO}%`), ids('clientes', 'razon_social', `${TAG}%`), ids('facturas_clientes', 'no_factura', `${TAG}%`), ids('deudas', 'nombre_deuda', `${TAG}%`), ids('acreedores', 'nombre_acreedor', `${TAG}%`), ids('cobros_clientes', 'referencia', `${TAG}%`), ids('gastos', 'descripcion', TAG)]);
     const otros = await Promise.all([sb.from('paquete').select('id', { count: 'exact', head: true }).in('nit', NITS), sb.from('detalle_facturacion').select('id', { count: 'exact', head: true }).in('nit', NITS), sb.from('tarifario').select('id', { count: 'exact', head: true }).in('nit', NITS), sb.from('cliente_externo').select('empresa_id_externo', { count: 'exact', head: true }).in('empresa_id_externo', EMPRESAS), sb.from('meta_mensual').select('mes', { count: 'exact', head: true }).eq('creado_por', ACTOR)]);
     return quedan.reduce((s, x) => s + x.length, 0) + otros.reduce((s, x) => s + (x.count ?? 0), 0);
   };
@@ -130,7 +138,11 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     }
     // cobranza y factoraje: dos facturas del cliente ALFA
     const fac = async (k: string, fecha: string, total: number) => (await must(sb.from('facturas_clientes').insert({ airtable_id: `sbwaurb${k.toLowerCase()}${Date.now().toString(36)}`, no_factura: `${TAG}-${k}`, cliente_id: cliId.A, fecha_emision: fecha, total, subtotal: Math.round((total / 1.12) * 100) / 100, iva: Math.round((total - total / 1.12) * 100) / 100, estado: 'EMITIDA' }).select('id').single(), 'facturas_clientes') as { id: string }).id;
-    await fac('F1', dia(-40), 5600); await fac('F2', hoy, 6000);
+    const f1Id = await fac('F1', dia(-40), 5600); await fac('F2', hoy, 6000);
+    // cobros y gastos de hoy, de ayer y de la semana pasada: para que el banco tenga números distintos de cero que comprobar
+    const semPas = P.sumarDiasIso(P.lunesDe(hoy), -4);
+    for (const [i, [f, q]] of ([[hoy, 700], [dia(-1), 500], [semPas, 400]] as Array<[string, number]>).entries()) await must(sb.from('cobros_clientes').insert({ airtable_id: `sbwaurbc${i}${Date.now().toString(36)}`, factura_id: f1Id, fecha_cobro: f, monto_cobrado: q, metodo: 'Transferencia', moneda: 'GTQ', tipo_cambio: 1, estado_cobro: 'Activo', referencia: `${TAG}-C${i}` }), 'cobros_clientes');
+    for (const [f, q, b] of [[hoy, 224, 200], [semPas, 336, 300]] as Array<[string, number, number]>) await must(sb.from('gastos').insert({ fecha: f, monto: q, base: b, iva: q - b, metodo_pago: 'Contado', estado: 'Pagado', descripcion: TAG }), 'gastos');
     const ev = (tipo: string, extra: R) => ({ cliente_id: cliId.A, tipo, origen: 'manual', fecha: `${dia(-1)}T15:00:00.000Z`, creado_por: ACTOR, facturas: [`${TAG}-F1`], ...extra });
     await must(sb.from('cobranza_evento').insert([ev('gestion', { canal: 'llamada', resultado: 'promesa', comentario: 'Prometen transferencia', contacto_texto: 'Contacto de prueba', proximo_seguimiento: dia(3) }), ev('promesa', { monto: 5600, fecha_promesa: dia(3), promesa_estado: 'pendiente' })]), 'cobranza_evento');
     const A2 = await import('../src/lib/db/acreedores'), D = await import('../src/lib/db/deudas'), F = await import('../src/lib/db/factoraje');
@@ -145,7 +157,7 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
     const META = await import('../src/lib/db/meta');
     const mes = hoy.slice(0, 7), teniaMeta = !!(await META.getEstadoMeta(mes)).meta;
     if (!teniaMeta) await must(sb.from('meta_mensual').insert({ mes: `${mes}-01`, monto_sin_iva: 500000, notas: TAG, creado_por: ACTOR }), 'meta_mensual');
-    console.log(`  · sembrado: 8 procesos de la Agenda (7 terminados, 1 en proceso), 1 detalle, 2 facturas, 1 promesa, 1 factoraje, 1 paquete${teniaMeta ? '' : ', la meta del mes'}`);
+    console.log(`  · sembrado: 8 procesos de la Agenda (7 terminados, 1 en proceso), 1 detalle, 2 facturas, 3 cobros, 2 gastos, 1 promesa, 1 factoraje, 1 paquete${teniaMeta ? '' : ', la meta del mes'}`);
 
     /* ── Por facturar · Agenda ── */
     console.log('\n  B1. Por facturar · Agenda');
@@ -248,10 +260,106 @@ const NITS: string[] = Object.values(CL).map(c => c.nit), EMPRESAS: string[] = [
       `meta ${Q(mt.meta_sin_iva_Q)} sin IVA, facturado ${Q(mt.facturado_sin_iva_Q)} (${mt.avance_pct}%), faltan ${Q(mt.faltan_sin_iva_Q)} (= la tarjeta del Dashboard)${baseM ? `; proyección ${Q(mt.proyeccion?.cierre_proyectado_sin_iva_Q)}, brecha ${Q(mt.proyeccion?.brecha_sin_iva_Q)} (= el cálculo de la pantalla Meta)` : ''}`);
     const mtV = await ej('metaDelMes', { mes: '2099-01' });
     ok(mtV.ok === false && mtV.motivo === 'sin_meta' && mtV.meta_sin_iva_Q === undefined, 'metaDelMes de un mes sin meta → «sin meta», sin número');
+
+    /* ───────────── C. Las preguntas, por el modelo ───────────── */
+    if (process.argv.includes('--modelo')) {
+      console.log('\nC. El banco por el modelo de producción (con los datos sembrados)');
+      const { generateText } = await import('ai');
+      const { googleConHerramientas: google, MODELO_AUROS } = await import('../src/lib/ai/modelo');
+      const { buildSystemPrompt, hoyGuatemala } = await import('../src/lib/ai/system-prompt');
+      const MP = await import('../src/lib/resumen/metricas-periodo');
+      const FP = await import('../src/lib/db/facturas-pendientes');
+      // Los números esperados, calculados aparte con la función de cada pantalla (no con la herramienta).
+      const [fact, cobr, gast] = await Promise.all([MP.cargarMetrica('facturado'), MP.cargarMetrica('cobrado'), MP.cargarMetrica('gastos')]);
+      const lun = P.lunesDe(hoy), per = (n: PeriodoNombre) => P.resolverPeriodo(n, hoyGuatemala());
+      const rango = async (f: Sumador, desde: string, hasta: string) => { const x = await f(desde, hasta); return [x.valor_Q, Number(x.extra?.sin_iva_Q ?? NaN)].filter(n => Number.isFinite(n)); };
+      const sp = per('semana_pasada');
+      const E = {
+        factHoy: await rango(fact, hoy, hoy), factAyer: await rango(fact, dia(-1), dia(-1)), factSemPasada: await rango(fact, sp.fecha_desde, sp.fecha_hasta), fact7: await rango(fact, dia(-6), hoy),
+        cobHoy: await rango(cobr, hoy, hoy), cobAyer: await rango(cobr, dia(-1), dia(-1)), cobSemana: await rango(cobr, lun, hoy), cobSemPasada: await rango(cobr, sp.fecha_desde, sp.fecha_hasta),
+        gastSemana: await rango(gast, lun, hoy),
+        porCobrar: await FP.getFacturasPendientesCobro().then(x => [x.totales.saldoTotalQ]),
+        porFacturar: [v.kpis.totalSinIva, Math.round(v.kpis.totalSinIva * 112) / 100],
+        enProceso: [v.enProceso?.total.valor ?? 0],
+        detalles: [(await ej('detallesPendientes')).total_con_iva_Q as number],
+        factoraje: [(await F.getFactorajes()).filter(x => x.saldoPendiente > 0.01).reduce((t, x) => t + x.saldoPendiente, 0)],
+        meta: tarjeta ? [tarjeta.meta, tarjeta.facturado, tarjeta.faltan] : [], faltan: tarjeta ? [tarjeta.faltan] : [],
+        deuda: [] as number[],
+      };
+      interface Pregunta { q: string; tools: string[]; args?: R; num?: number[]; texto?: string }
+      const A = CL.A.nombre, G = CL.C.nombre, F1 = `${TAG}-F1`;
+      const PREGUNTAS: Pregunta[] = [
+        { q: '¿Cómo vamos hoy?', tools: ['resumenHoy'] },
+        { q: '¿Cuánto se facturó hoy?', tools: ['resumenHoy'], num: E.factHoy },
+        { q: '¿Cuánto recuperamos hoy?', tools: ['resumenHoy'], num: E.cobHoy },
+        { q: '¿Cuánto tengo pendiente de cobro hoy?', tools: ['resumenHoy', 'getPendientesCobro'], num: E.porCobrar },
+        { q: '¿Cuánto tengo por facturar?', tools: ['resumenHoy', 'porFacturarResumen'], num: E.porFacturar },
+        { q: '¿Qué pagos tengo programados para hoy?', tools: ['resumenHoy'] },
+        { q: '¿Cuánto facturamos la última semana y cómo se compara con las anteriores?', tools: ['compararPeriodos'], args: { metrica: 'facturado', periodo: 'semana_pasada' }, num: E.factSemPasada },
+        { q: '¿Cobramos más esta semana que la pasada?', tools: ['compararPeriodos'], args: { metrica: 'cobrado', periodo: 'semana_actual' }, num: E.cobSemana },
+        { q: '¿Hoy facturamos más que ayer?', tools: ['compararPeriodos'], args: { metrica: 'facturado', periodo: 'hoy' }, num: E.factHoy },
+        { q: '¿Cuánto gastamos esta semana comparado con la semana pasada?', tools: ['compararPeriodos'], args: { metrica: 'gastos', periodo: 'semana_actual' }, num: E.gastSemana },
+        { q: '¿Cuánto cobramos ayer?', tools: ['getCobrosPorPeriodo', 'getKPIs'], args: { periodo: 'ayer' }, num: E.cobAyer },
+        { q: '¿Cuánto cobré la semana pasada?', tools: ['getCobrosPorPeriodo', 'getKPIs'], args: { periodo: 'semana_pasada' }, num: E.cobSemPasada },
+        { q: '¿Cuánto facturamos en los últimos 7 días?', tools: ['getKPIs', 'getFacturadoPorPeriodo', 'getReporteFacturacion'], args: { periodo: 'ultimos_7_dias' }, num: E.fact7 },
+        { q: '¿Cuánto se facturó ayer?', tools: ['getKPIs', 'getFacturadoPorPeriodo', 'getReporteFacturacion'], args: { periodo: 'ayer' }, num: E.factAyer },
+        { q: 'Dame el desglose de lo que tengo por facturar: listo, sin tarifa y sin mapear', tools: ['porFacturarResumen'], num: E.porFacturar },
+        { q: '¿Cuánto llevo atrasado de facturar?', tools: ['porFacturarResumen', 'atrasadosPorMes', 'resumenHoy'] },
+        { q: `¿Cuánto le tengo por facturar a ${A}?`, tools: ['porFacturarCliente'], num: [1200, 1344] },
+        { q: `¿Desde cuándo tiene ${A} pruebas sin facturar?`, tools: ['porFacturarCliente'], texto: String(Number(dia(-90).slice(8))) },
+        { q: '¿Qué llevo meses sin facturar y a quién le facturo primero?', tools: ['atrasadosPorMes'] },
+        { q: `Atrasados por mes con corte a ${dia(-60).slice(0, 7)}`, tools: ['atrasadosPorMes'], args: { corte: dia(-60).slice(0, 7) } },
+        { q: '¿Cuánto viene en camino de las pruebas en proceso?', tools: ['enProceso', 'resumenHoy'], num: E.enProceso },
+        { q: '¿Qué detalles están pendientes de facturar?', tools: ['detallesPendientes'], num: E.detalles },
+        { q: '¿Cuántos detalles tengo en borrador?', tools: ['detallesPendientes'] },
+        { q: '¿Qué factorajes tengo vigentes y cuándo vencen?', tools: ['factorajesVigentes'], num: E.factoraje },
+        { q: '¿Qué facturas están cedidas a factoraje?', tools: ['factorajesVigentes'], texto: `${TAG}-F2` },
+        { q: `¿Cuánto le queda a ${G} de su paquete?`, tools: ['paquetes'], num: [1800] },
+        { q: '¿Qué paquetes prepagados hay vigentes?', tools: ['paquetes'] },
+        { q: '¿Qué promesas de pago tengo esta semana?', tools: ['promesasDePago'], num: [5600] },
+        { q: '¿Cuánto me prometieron pagar en los próximos 7 días?', tools: ['promesasDePago'], num: [5600] },
+        { q: `¿Qué se ha hecho para cobrar la factura ${F1}?`, tools: ['seguimientoFactura'], args: { noFactura: F1 } },
+        { q: `¿Cuándo prometieron pagar la factura ${F1}?`, tools: ['seguimientoFactura'], args: { noFactura: F1 }, texto: String(Number(dia(3).slice(8))) },
+        { q: `¿Quién editó la factura ${F1}?`, tools: ['getHistorialEdicionesFactura'], args: { noFactura: F1 } },
+        { q: '¿Cómo voy contra la meta del mes?', tools: ['metaDelMes'], num: E.meta },
+        { q: '¿Cuánto me falta para llegar a la meta?', tools: ['metaDelMes'], num: E.faltan },
+        { q: '¿Cuánto debo en total?', tools: ['getKPIsDeudas'] },
+        { q: '¿Cuántas visitas tuvo nuestra página web ayer?', tools: [] },
+      ];
+      const soloUna = process.argv.find(x => x.startsWith('--pregunta='))?.slice(11);
+      const lista = soloUna ? PREGUNTAS.filter(p => p.q.toLowerCase().includes(soloUna.toLowerCase())) : PREGUNTAS;
+      const entero = (n: number) => String(Math.trunc(Math.abs(n)));
+      const filasM: string[] = []; let bienTool = 0, bienNum = 0, conNum = 0;
+      for (const p of lista) {
+        let usadas: Array<{ nombre: string; args: R }> = [], err = '', texto = '';
+        for (let intento = 0; intento < 2; intento++) {
+          try {
+            const res = await generateText({ model: google(MODELO_AUROS), system: buildSystemPrompt(hoyGuatemala(), ''), messages: [{ role: 'user', content: p.q }], tools: aiTools, maxSteps: 8, temperature: 0.3 });
+            texto = res.text.trim(); err = '';
+            usadas = res.steps.flatMap(st => (st.toolCalls ?? []).map(c => ({ nombre: c.toolName, args: c.args as R })));
+            break;
+          } catch (e) { err = e instanceof Error ? e.message.slice(0, 90) : String(e); }
+        }
+        if (process.argv.includes('--respuestas')) console.log(`\n--- ${p.q}\n${texto}\n---`);
+        // Herramienta: alguna de las esperadas, con los argumentos esperados (o ninguna, si la pregunta no tiene herramienta).
+        const tOk = !err && (p.tools.length === 0 ? usadas.length === 0 : usadas.some(u => p.tools.includes(u.nombre) && Object.entries(p.args ?? {}).every(([k, val]) => u.args?.[k] === val)));
+        // Número: la respuesta dice el número esperado (parte entera, sin comas). Cero no se comprueba: «0» aparece en cualquier texto.
+        const plano = texto.replace(/,/g, '');
+        const esperados = (p.num ?? []).filter(n => Math.abs(n) >= 1);
+        const hayNum = esperados.length > 0 || !!p.texto || p.tools.length === 0;
+        const nOk = p.tools.length === 0 ? !/Q\s?\d/.test(texto) : p.texto ? plano.includes(p.texto) : esperados.some(n => plano.includes(entero(n)));
+        if (tOk) bienTool++; if (hayNum) { conNum++; if (tOk && nOk) bienNum++; }
+        const muestra = (u: { nombre: string; args: R }) => `${u.nombre}${Object.keys(u.args ?? {}).length ? `(${Object.entries(u.args).map(([k, val]) => `${k}=${val}`).join(', ')})` : ''}`;
+        filasM.push(`| ${p.q} | ${p.tools.join(' o ') || '(ninguna: lo dice)'}${p.args ? ` (${Object.entries(p.args).map(([k, val]) => `${k}=${val}`).join(', ')})` : ''} | ${err ? `error: ${err}` : usadas.map(muestra).join(' → ') || '(ninguna)'} | ${tOk ? '✓' : '✗'} | ${!hayNum ? '—' : p.tools.length === 0 ? 'sin número' : p.texto ? `«${p.texto}»` : esperados.map(Q).join(' o ')} | ${!hayNum ? '—' : tOk && nOk ? '✓' : '✗'} |`);
+      }
+      console.log('\n| Pregunta | Herramienta esperada | Herramienta usada | | Número esperado en la respuesta | |\n|---|---|---|---|---|---|'); for (const f of filasM) console.log(f);
+      ok(bienTool === lista.length, `el modelo elige la herramienta esperada en ${bienTool} de ${lista.length} preguntas`);
+      ok(bienNum === conNum, `y responde con el número esperado en ${bienNum} de ${conNum} (las que tienen un número distinto de cero para comprobar)`);
+    }
   } catch (e) {
     ok(false, `error: ${e instanceof Error ? e.message : e}`);
   } finally {
-    ok((await limpiar()) === 0, 'limpieza: HIT queda sin datos AUR (procesos, detalle, tarifas, mapeo, clientes, facturas, promesa, factoraje, paquete, meta)');
+    ok((await limpiar()) === 0, 'limpieza: HIT queda sin datos AUR (procesos, detalle, tarifas, mapeo, clientes, facturas, cobros, gastos, promesa, factoraje, paquete, meta)');
   }
   fin();
 })();

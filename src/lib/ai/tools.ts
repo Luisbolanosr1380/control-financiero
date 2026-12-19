@@ -619,8 +619,8 @@ export const aiTools = {
   getGestionesCobro: tool({
     description:
       'Bitácora de gestiones de cobro (llamadas/WhatsApp/emails de cobranza) con promesas de pago. ' +
-      'USAR para "¿qué clientes prometieron pagar esta semana?", "¿cuánto tenemos prometido para los próximos N días?", ' +
-      '"¿a quién no hemos llamado?", "¿qué promesas están vencidas?", "historial de gestiones de X". ' +
+      'USAR para "¿a quién no hemos llamado?", "¿qué clientes están sin gestionar?", "historial de gestiones del cliente X". ' +
+      'Para promesas de pago con su monto usar promesasDePago; para el historial de UNA factura, seguimientoFactura. ' +
       'vista="promesas": promesas de pago en un rango de días. vista="sin_gestion": facturas pendientes cuyo cliente ' +
       'no tiene gestión reciente. vista="historial": últimas gestiones registradas (todas o de un cliente).',
     parameters: z.object({
