@@ -1,216 +1,119 @@
 /**
- * F-050 — Lectura de GASTOS para Auros tools y futuras vistas (F-051 CxP).
+ * GASTOS — lectura para Auros (solo lectura).
  *
- * Reglas:
- *  - returnFieldsByFieldId: true en todas las queries.
- *  - Field IDs desde GASTOS_FIELDS (regla F-047.2).
- *  - Volumen esperado bajo (cientos por año) → filtrado en memoria es OK.
+ * Los gastos nacen y viven en Supabase (flag 'gastos'): tabla `gastos`, con su proveedor y su centro de costo. Antes este
+ * archivo leía la tabla vieja de Airtable, que ya no recibe gastos; por eso Auros contestaba cero.
+ *
+ * Reglas, las mismas de las pantallas que ya leen esta tabla:
+ *  - Un gasto anulado no cuenta en ningún total.
+ *  - Cuenta por pagar = gasto que no está Pagado ni Anulado y tiene monto. Si no trae fecha de vencimiento se estima a
+ *    `CXP_DIAS_DEFAULT` días de la fecha del gasto y se marca como estimada. Es la regla de /tesoreria y de /flujo.
+ *  - `monto` es el total del documento (con IVA); `base` es sin IVA y puede faltar.
  */
-
-import { airtable, USE_MOCK } from './airtable';
 import { fetchAll } from '../supabase/client';
-import { GASTOS_TABLE_ID, GASTOS_FIELDS, type EstadoGasto, type MetodoPagoGasto } from '@/lib/airtable/gastos-fields';
+import { CXP_DIAS_DEFAULT } from '@/lib/tesoreria/fuentes';
+import { sumarDiasIso } from '@/lib/db/periodos';
 
 export interface Gasto {
   id: string;
-  fecha: string;                  // YYYY-MM-DD
-  proveedorId?: string;
-  categoriaGastoId?: string;
-  base: number;
+  /** YYYY-MM-DD */ fecha: string;
+  proveedor: string; proveedorNit: string;
+  centroCosto: string; centroCostoCodigo: string;
+  descripcion: string;
+  /** total del documento, con IVA */ total: number;
+  /** sin IVA; null si el gasto no lo trae */ base: number | null;
   iva: number;
-  total: number;
-  metodoPago: MetodoPagoGasto | string;
-  centroCostoId?: string;
-  bancoId?: string;
-  estado: EstadoGasto;
-  asientoId?: string;
-  facturaInOrigenId?: string;
-  fechaVencimiento?: string;
-  fechaAprobacion?: string;
-  aprobadoPor?: string;
+  metodoPago: string;
+  estado: string;
+  /** YYYY-MM-DD o null */ fechaVencimiento: string | null;
 }
 
-const arrFirst = (v: unknown): string | undefined => {
-  if (Array.isArray(v) && v.length > 0) return String(v[0]);
-  return undefined;
-};
-const num = (v: unknown): number => {
-  const n = Number(v ?? 0);
-  return Number.isFinite(n) ? n : 0;
-};
+const num = (v: unknown): number => { const n = Number(v ?? 0); return Number.isFinite(n) ? n : 0; };
+const txt = (v: unknown): string => String(v ?? '').trim();
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const esAnulado = (estado: string) => /^anulado$/i.test(estado);
+const esPagado = (estado: string) => /^pagado$/i.test(estado);
+export const SIN_PROVEEDOR = '(sin proveedor)';
+export const SIN_CENTRO = '(sin centro de costo)';
 
-function mapGasto(rec: { id: string; fields: Record<string, unknown> }): Gasto {
-  const f = rec.fields;
-  return {
-    id: rec.id,
-    fecha:               String(f[GASTOS_FIELDS.fecha] ?? '').trim(),
-    proveedorId:         arrFirst(f[GASTOS_FIELDS.proveedor]),
-    categoriaGastoId:    arrFirst(f[GASTOS_FIELDS.categoria_gasto]),
-    base:                num(f[GASTOS_FIELDS.base]),
-    iva:                 num(f[GASTOS_FIELDS.iva]),
-    total:               num(f[GASTOS_FIELDS.total]),
-    metodoPago:          String(f[GASTOS_FIELDS.metodo_pago] ?? '').trim(),
-    centroCostoId:       arrFirst(f[GASTOS_FIELDS.centro_costo]),
-    bancoId:             arrFirst(f[GASTOS_FIELDS.banco]),
-    estado:              String(f[GASTOS_FIELDS.estado] ?? '').trim() as EstadoGasto,
-    asientoId:           arrFirst(f[GASTOS_FIELDS.asiento]),
-    facturaInOrigenId:   arrFirst(f[GASTOS_FIELDS.factura_in_origen]),
-    fechaVencimiento:    String(f[GASTOS_FIELDS.fecha_vencimiento] ?? '').trim() || undefined,
-    fechaAprobacion:     String(f[GASTOS_FIELDS.fecha_aprobacion]  ?? '').trim() || undefined,
-    aprobadoPor:         String(f[GASTOS_FIELDS.aprobado_por]      ?? '').trim() || undefined,
-  };
-}
+const SELECT = 'id, fecha, monto, base, iva, estado, metodo_pago, descripcion, fecha_vencimiento, proveedor:proveedores!gastos_proveedor_id_fkey(nombre, nit), centro:centros_costo(nombre, codigo_cc)';
 
-export interface GastosFiltros {
-  desde?: string;          // YYYY-MM-DD (sobre fecha del gasto)
-  hasta?: string;
-  estado?: EstadoGasto;
-  centroCostoId?: string;
-  proveedorId?: string;
-}
-
-export async function getGastos(filtros: GastosFiltros = {}): Promise<Gasto[]> {
-  if (USE_MOCK || !airtable) return [];
-  try {
-    const records = await airtable(GASTOS_TABLE_ID).select({ returnFieldsByFieldId: true }).all();
-    let lista = records.map(r => mapGasto({ id: r.id, fields: r.fields as Record<string, unknown> }));
-
-    if (filtros.estado)        lista = lista.filter(g => g.estado === filtros.estado);
-    if (filtros.centroCostoId) lista = lista.filter(g => g.centroCostoId === filtros.centroCostoId);
-    if (filtros.proveedorId)   lista = lista.filter(g => g.proveedorId === filtros.proveedorId);
-    if (filtros.desde) lista = lista.filter(g => (g.fecha || '').slice(0, 10) >= filtros.desde!);
-    if (filtros.hasta) lista = lista.filter(g => (g.fecha || '').slice(0, 10) <= filtros.hasta!);
-
-    lista.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-    return lista;
-  } catch (err) {
-    console.warn('F-050 getGastos falló:', err instanceof Error ? err.message : err);
-    return [];
-  }
-}
-
-/** "YYYY-MM" del mes actual en hora Guatemala (UTC-6 fija). */
-function periodoActualGT(): string {
-  const ahora = new Date();
-  const guate = new Date(ahora.getTime() - 6 * 60 * 60 * 1000);
-  const y = guate.getUTCFullYear();
-  const m = String(guate.getUTCMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
-}
-
-/** "YYYY-MM-DD" hoy en hora Guatemala. */
-function hoyGT(): string {
-  const ahora = new Date();
-  const guate = new Date(ahora.getTime() - 6 * 60 * 60 * 1000);
-  const y = guate.getUTCFullYear();
-  const m = String(guate.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(guate.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-export interface GastosDelMesResult {
-  anio: number;
-  mes: number;
-  cantidad: number;
-  totalQ: number;
-  gastos: Array<{ id: string; fecha: string; proveedorId?: string; total: number; estado: string }>;
-}
-
-export async function getGastosDelMes(anio?: number, mes?: number, centroCostoId?: string): Promise<GastosDelMesResult> {
-  const periodo = anio && mes
-    ? `${anio}-${String(mes).padStart(2, '0')}`
-    : periodoActualGT();
-  const [y, m] = periodo.split('-').map(Number);
-  const lista = await getGastos({ centroCostoId });
-  const delMes = lista.filter(g => (g.fecha || '').slice(0, 7) === periodo);
-  return {
-    anio: y,
-    mes: m,
-    cantidad: delMes.length,
-    totalQ: delMes.reduce((s, g) => s + g.total, 0),
-    gastos: delMes.map(g => ({ id: g.id, fecha: g.fecha, proveedorId: g.proveedorId, total: g.total, estado: g.estado })),
-  };
-}
-
-export interface CxpResumen {
-  cantidad: number;
-  totalQ: number;
-  gastos: Array<{
-    id: string;
-    fecha: string;
-    proveedorId?: string;
-    total: number;
-    fechaVencimiento?: string;
-    diasParaVencer?: number;
-  }>;
-}
-
-export async function getCxpPendientes(): Promise<CxpResumen> {
-  const lista = await getGastos({ estado: 'Por pagar' });
-  const hoy = hoyGT();
-  const decorada = lista.map(g => {
-    let diasParaVencer: number | undefined;
-    if (g.fechaVencimiento) {
-      const [yV, mV, dV] = g.fechaVencimiento.split('-').map(Number);
-      const [yH, mH, dH] = hoy.split('-').map(Number);
-      const venc = new Date(yV, mV - 1, dV).getTime();
-      const ref  = new Date(yH, mH - 1, dH).getTime();
-      diasParaVencer = Math.floor((venc - ref) / 86_400_000);
-    }
+/** Todos los gastos con fecha (incluye anulados: cada total decide), del más reciente al más viejo. */
+export async function getGastos(): Promise<Gasto[]> {
+  const filas = await fetchAll<Record<string, unknown>>('gastos', { select: SELECT });
+  return filas.filter(g => g.fecha).map((g): Gasto => {
+    const p = g.proveedor as { nombre?: string | null; nit?: string | null } | null, c = g.centro as { nombre?: string | null; codigo_cc?: string | null } | null;
     return {
-      id: g.id,
-      fecha: g.fecha,
-      proveedorId: g.proveedorId,
-      total: g.total,
-      fechaVencimiento: g.fechaVencimiento,
-      diasParaVencer,
+      id: txt(g.id), fecha: txt(g.fecha).slice(0, 10),
+      proveedor: txt(p?.nombre) || SIN_PROVEEDOR, proveedorNit: txt(p?.nit),
+      centroCosto: txt(c?.nombre) || SIN_CENTRO, centroCostoCodigo: txt(c?.codigo_cc),
+      descripcion: txt(g.descripcion), total: num(g.monto), base: g.base === null || g.base === undefined ? null : num(g.base), iva: num(g.iva),
+      metodoPago: txt(g.metodo_pago), estado: txt(g.estado), fechaVencimiento: txt(g.fecha_vencimiento).slice(0, 10) || null,
     };
-  });
-  decorada.sort((a, b) => {
-    const dv = (a.diasParaVencer ?? 9999) - (b.diasParaVencer ?? 9999);
-    if (dv !== 0) return dv;
-    return (a.fecha || '').localeCompare(b.fecha || '');
-  });
+  }).sort((a, b) => b.fecha.localeCompare(a.fecha));
+}
+
+/* ── Totales ── */
+export interface GrupoGasto { nombre: string; gastos: number; totalQ: number }
+export interface ResumenGastos {
+  gastos: number;
+  /** con IVA */ totalQ: number;
+  /** sin IVA, de los gastos que lo traen */ sinIvaQ: number;
+  /** gastos sin base: su sin IVA no está en `sinIvaQ` */ sinBase: number;
+  pagadoQ: number; porPagarQ: number;
+  porProveedor: GrupoGasto[]; porCentroCosto: GrupoGasto[];
+  lista: Gasto[];
+}
+
+function agrupar(lista: Gasto[], llave: (g: Gasto) => string): GrupoGasto[] {
+  const m = new Map<string, GrupoGasto>();
+  for (const g of lista) { const k = llave(g), x = m.get(k) ?? { nombre: k, gastos: 0, totalQ: 0 }; x.gastos++; x.totalQ += g.total; m.set(k, x); }
+  return [...m.values()].map(x => ({ ...x, totalQ: r2(x.totalQ) })).sort((a, b) => b.totalQ - a.totalQ);
+}
+
+/** Resume una lista de gastos. Los anulados quedan fuera. */
+export function resumirGastos(todos: Gasto[]): ResumenGastos {
+  const lista = todos.filter(g => !esAnulado(g.estado));
+  const suma = (xs: Gasto[]) => r2(xs.reduce((s, g) => s + g.total, 0));
   return {
-    cantidad: decorada.length,
-    totalQ: decorada.reduce((s, g) => s + g.total, 0),
-    gastos: decorada,
+    gastos: lista.length, totalQ: suma(lista),
+    sinIvaQ: r2(lista.reduce((s, g) => s + (g.base ?? 0), 0)), sinBase: lista.filter(g => g.base === null).length,
+    pagadoQ: suma(lista.filter(g => esPagado(g.estado))), porPagarQ: suma(lista.filter(g => !esPagado(g.estado))),
+    porProveedor: agrupar(lista, g => g.proveedor), porCentroCosto: agrupar(lista, g => g.centroCosto),
+    lista,
   };
 }
 
-export async function getCxpVencidas(): Promise<CxpResumen> {
-  const todos = await getCxpPendientes();
-  const vencidos = todos.gastos.filter(g => typeof g.diasParaVencer === 'number' && g.diasParaVencer < 0);
+/** Gastos con fecha entre `desde` y `hasta` (inclusive, YYYY-MM-DD). */
+export async function getGastosEntre(desde: string, hasta: string): Promise<ResumenGastos> {
+  return resumirGastos((await getGastos()).filter(g => g.fecha >= desde && g.fecha <= hasta));
+}
+
+/* ── Cuentas por pagar ── */
+export interface CuentaPorPagar extends Gasto { /** YYYY-MM-DD */ vence: string; venceEstimado: boolean; /** negativo = ya venció */ diasParaVencer: number }
+export interface CxpResumen { /** gastos registrados en total, sin anulados (0 = el módulo no tiene nada cargado) */ registrados: number; cuentas: number; totalQ: number; vencidas: number; vencidoQ: number; sinVencimiento: number; lista: CuentaPorPagar[] }
+
+const diasDe = (desde: string, hasta: string) => Math.round((Date.parse(`${hasta}T12:00:00Z`) - Date.parse(`${desde}T12:00:00Z`)) / 86_400_000);
+
+/** Gastos por pagar al día `hoy`, lo más urgente primero. Misma regla que las cuentas por pagar de /tesoreria. */
+export async function getCxpPendientes(hoy: string): Promise<CxpResumen> {
+  const todos = await getGastos();
+  const lista = todos.filter(g => !esPagado(g.estado) && !esAnulado(g.estado) && g.total > 0).map((g): CuentaPorPagar => {
+    const vence = g.fechaVencimiento ?? sumarDiasIso(g.fecha, CXP_DIAS_DEFAULT);
+    return { ...g, vence, venceEstimado: !g.fechaVencimiento, diasParaVencer: diasDe(hoy, vence) };
+  }).sort((a, b) => a.vence.localeCompare(b.vence) || b.total - a.total);
+  const venc = lista.filter(g => g.diasParaVencer < 0);
   return {
-    cantidad: vencidos.length,
-    totalQ: vencidos.reduce((s, g) => s + g.total, 0),
-    gastos: vencidos,
+    registrados: todos.filter(g => !esAnulado(g.estado)).length, cuentas: lista.length, totalQ: r2(lista.reduce((s, g) => s + g.total, 0)),
+    vencidas: venc.length, vencidoQ: r2(venc.reduce((s, g) => s + g.total, 0)),
+    sinVencimiento: lista.filter(g => g.venceEstimado).length, lista,
   };
 }
 
-export async function getGastosPorProveedor(proveedorId: string): Promise<{ cantidad: number; totalQ: number; gastos: Gasto[] }> {
-  const lista = await getGastos({ proveedorId });
-  return {
-    cantidad: lista.length,
-    totalQ: lista.reduce((s, g) => s + g.total, 0),
-    gastos: lista,
-  };
-}
-
-export async function getGastosPorCC(centroCostoId: string, anio?: number, mes?: number): Promise<GastosDelMesResult> {
-  return getGastosDelMes(anio, mes, centroCostoId);
-}
-
-/* ── Gastos por fecha (Supabase) ────────────────────────────────────────────────────────────────
- * `getGastos` de arriba es la lectura vieja de Airtable. Los gastos nacen y viven en Supabase (flag 'gastos'):
- * esta es la lectura por fecha del gasto que usa Auros para «¿cuánto gastamos hoy / esta semana?».
- * Misma tabla y misma exclusión de anulados que las cuentas por pagar de /tesoreria. Solo lectura. */
+/* ── Gastos por fecha, para las métricas por periodo de Auros ── */
 export interface GastoRegistrado { fecha: string; /** total del documento, con IVA */ monto: number; /** sin IVA; null si el gasto no lo trae */ base: number | null; estado: string }
 
 /** Todos los gastos con fecha, sin los anulados. */
 export async function getGastosRegistrados(): Promise<GastoRegistrado[]> {
-  const filas = await fetchAll<Record<string, unknown>>('gastos', { select: 'fecha, monto, base, estado' });
-  return filas
-    .filter(g => g.fecha && !/^anulado$/i.test(String(g.estado ?? '').trim()))
-    .map(g => ({ fecha: String(g.fecha).slice(0, 10), monto: num(g.monto), base: g.base === null || g.base === undefined ? null : num(g.base), estado: String(g.estado ?? '').trim() }));
+  return (await getGastos()).filter(g => !esAnulado(g.estado)).map(g => ({ fecha: g.fecha, monto: g.total, base: g.base, estado: g.estado }));
 }
