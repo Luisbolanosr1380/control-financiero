@@ -66,13 +66,45 @@ export function esTelefono(userAgent: string | null | undefined): boolean {
   return /iPhone|iPod|Android.+Mobile|Windows Phone|Mobile Safari(?!.*iPad)/i.test(ua) && !/iPad|Tablet/i.test(ua);
 }
 
-/** Preguntas tocables al abrir Auros. Redactadas para no caer en el "cero de
- *  inicio de mes": comparan contra el mes pasado o miran stock (caja, cartera). */
+/* ───────────── AUROS MÓVIL PARA GERENCIA (048) ───────────── */
+
+/** Con qué arranca la app del teléfono, por usuario (Admin › Usuarios). 'menu' = el inicio de su rol, como siempre. */
+export const INICIOS_MOVIL = ['auros', 'resumen', 'menu'] as const;
+export type InicioMovil = (typeof INICIOS_MOVIL)[number];
+export const INICIO_MOVIL_LABEL: Record<InicioMovil, string> = {
+  auros: 'Directo al chat con Auros',
+  resumen: 'Resumen del día',
+  menu: 'El inicio de su rol',
+};
+
+/** A dónde manda /m después del login. La preferencia solo vale si el rol tiene esa sección; si no, el inicio del rol. */
+export function inicioMovilDe(rol: Rol | null | undefined, preferencia: InicioMovil | null | undefined): SeccionMovil | null {
+  const secciones = seccionesMovil(rol);
+  if (preferencia === 'auros' && secciones.includes('auros')) return 'auros';
+  if (preferencia === 'resumen' && secciones.includes('resumen')) return 'resumen';
+  return homeMovil(rol);
+}
+
+/** Chat a pantalla completa (sin la barra de secciones): solo para quien eligió arrancar en Auros. */
+export const chatPantallaCompleta = (rol: Rol | null | undefined, preferencia: InicioMovil | null | undefined): boolean =>
+  preferencia === 'auros' && seccionesMovil(rol).includes('auros');
+
+/** Días sin abrir la app del teléfono después de los cuales se vuelve a pedir el login. Único lugar donde se cambia. */
+export const DIAS_SIN_USO_MOVIL = 14;
+export const COOKIE_USO_MOVIL = 'cf_m_uso';
+/** true si la última vez que se usó la app del teléfono fue hace más de DIAS_SIN_USO_MOVIL. Sin marca previa: no. */
+export function sesionMovilVencida(ultimoUsoMs: number | null | undefined, ahoraMs: number, dias = DIAS_SIN_USO_MOVIL): boolean {
+  if (!ultimoUsoMs || !Number.isFinite(ultimoUsoMs) || ultimoUsoMs <= 0) return false;
+  return ahoraMs - ultimoUsoMs > dias * 86_400_000;
+}
+
+/** Preguntas tocables al abrir Auros. Las cuatro primeras son las del brief de gerencia; las demás comparan o miran
+ *  lo que viene, para no caer en el "cero de inicio de mes". */
 export const SUGERENCIAS_MOVIL = [
-  '¿Cómo va mi flujo de caja?',
+  '¿Cómo vamos hoy?',
+  '¿Cuánto tengo por cobrar?',
+  '¿Cuánto facturamos esta semana contra la pasada?',
+  '¿Qué está atrasado de facturar?',
   '¿Quién facturó más este mes? (vs el mes pasado)',
-  '¿Cuánto me deben y quién?',
-  '¿Estoy ganando este mes?',
   '¿Qué pagos vienen esta semana?',
-  'Contame del cliente…',
 ] as const;

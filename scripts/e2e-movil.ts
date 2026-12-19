@@ -257,44 +257,83 @@ const SLUG = (process.env.EMPRESA_SLUG || 'golden').toLowerCase();
       ok((await page.locator('.sidebar').count()) > 0, '"Abrir igual" muestra la pantalla completa (escape para una urgencia)');
       ok(erroresConsola.length === 0, `sin errores de JavaScript${erroresConsola.length ? `: ${erroresConsola[0]}` : ''}`);
     } else if (MODO === 'chat') {
-      // ── Auros chat ──
-      const sug = '¿Quién facturó más este mes? (vs el mes pasado)';
+      // ── Auros chat (048: tarjetas, voz, historial que se conserva y borrador de mensaje) ──
+      const respuestas = page.locator('[data-respuesta]');
+      const esperar = (n: number) => page.waitForFunction(k => document.querySelectorAll('[data-respuesta]').length >= k || !!document.querySelector('[data-auros-error]'), n, { timeout: 150_000 });
+      const sinError = async () => { if (await page.locator('[data-auros-error]').count()) throw new Error(`Auros devolvió error: ${await page.locator('[data-auros-error]').innerText()}`); };
+      const sugerencias = await page.locator('button', { hasText: '¿' }).allInnerTexts();
+      ok(sugerencias.length >= 4 && sugerencias.length <= 6 && sugerencias.includes('¿Cómo vamos hoy?'), `pantalla vacía con ${sugerencias.length} sugerencias que se tocan`);
+      ok(await page.getByRole('button', { name: 'Dictar' }).count() === 1, 'botón de micrófono a la vista (dictado del navegador o grabación)');
+      const altoMic = await page.getByRole('button', { name: 'Dictar' }).evaluate(b => b.getBoundingClientRect().height);
+      ok(altoMic >= 44, `el micrófono mide ${Math.round(altoMic)} px de alto (mínimo táctil 44)`);
+
+      const sug = '¿Cuánto tengo por cobrar?';
       await page.getByRole('button', { name: sug }).click();
-      const respuesta = page.locator('.ai-text').last();
-      await page.waitForFunction(() => !!document.querySelector('.ai-text') || !!document.querySelector('[data-auros-error]'), null, { timeout: 150_000 });
-      if (await page.locator('[data-auros-error]').count()) throw new Error(`Auros devolvió error: ${await page.locator('[data-auros-error]').innerText()}`);
-      const t1 = (await respuesta.innerText()).trim();
+      await esperar(1); await sinError();
+      const t1 = (await respuestas.last().innerText()).trim();
       console.log(`     Auros → ${t1.replace(/\s+/g, ' ').slice(0, 400)}`);
-      const funciones1 = await page.locator('.msg-ai').last().innerText();
-      ok(/Q\s?[\d,]{2,}/.test(t1) && /\d+ funci[oó]n/.test(funciones1), `respuesta con cifras en quetzales y tools llamadas (${funciones1.match(/\d+ funci[oó]n(es)?/)?.[0] ?? 'sin tools'})`);
+      const nCifras = await respuestas.last().locator('[data-cifra]').count();
+      const palabras1 = (await respuestas.last().locator('.ai-text').count()) ? (await respuestas.last().locator('.ai-text').innerText()).split(/\s+/).filter(Boolean).length : 0;
+      ok(nCifras >= 1 && /Q\s?[\d,]{1,}/.test(t1), `«${sug}»: la cifra llega en tarjeta (${nCifras} tarjeta${nCifras === 1 ? '' : 's'})`);
+      ok(palabras1 <= 110 && (await respuestas.last().locator('table').count()) === 0, `respuesta corta (${palabras1} palabras de texto) y sin tabla`);
+      ok(!/\[\[cifra/.test(t1), 'ninguna marca de tarjeta queda a la vista como texto');
+      ok(await respuestas.last().getByRole('button', { name: 'Escuchar' }).count() === 1, 'cada respuesta trae su botón «Escuchar»');
+      const detalle = respuestas.last().locator('a', { hasText: 'Ver' });
+      ok(await detalle.count() === 1 && (await detalle.getAttribute('href')) === '/m/resumen/cobrar', '«Ver detalle» lleva a la pantalla de Por cobrar');
       ok(!/Q320,000|Q18,000|Cliente [ABC]\b/.test(t1), 'no copia montos de ejemplo de las instrucciones');
-      ok(!/^nadie\b|nadie ha facturado/i.test(t1) && /(d[ií]a \d+|mes pasado|anterior|septiembre|agosto|octubre|noviembre|diciembre|enero|febrero|marzo|abril|mayo|junio|julio)/i.test(t1),
-        'conciencia de calendario: no responde un cero pelado; ubica el día o compara con el mes anterior');
       ok((await desborde()) <= 1, 'con la respuesta en pantalla, sigue sin scroll horizontal');
       await page.screenshot({ path: path.join(SHOTS, 'chat-respuesta-1.png'), fullPage: false });
 
-      // Cliente real con facturación en los últimos 3 meses, del mismo catálogo que usa Auros.
-      const { getFacturasLiviano } = await import('../src/lib/db/facturas');
-      const { getClientes } = await import('../src/lib/db/clientes');
-      const { computeTopClientesRango } = await import('../src/lib/facturacion/top-clientes');
-      const desde3m = new Date(Date.now() - 95 * 864e5).toISOString().slice(0, 10);
-      const topR = computeTopClientesRango(await getFacturasLiviano({ desde: desde3m, hasta: new Date().toISOString().slice(0, 10) }), await getClientes(), 1);
-      const cliente = topR.items[0]?.nombre.split(/[ ,]/).filter(Boolean).slice(0, 2).join(' ');
-      if (cliente) {
-        await page.locator('textarea').fill(`¿Cuánto le facturamos a ${cliente} en los últimos 3 meses y cuál fue su última factura?`);
-        await page.getByRole('button', { name: 'Enviar' }).click();
-        await page.waitForFunction(() => document.querySelectorAll('.ai-text').length >= 2 || !!document.querySelector('[data-auros-error]'), null, { timeout: 150_000 });
-        const alerta = await page.locator('[data-auros-error]').count() ? await page.locator('[data-auros-error]').innerText() : '';
-        if (alerta) throw new Error(`Auros devolvió error: ${alerta}`);
-        const t2 = (await page.locator('.ai-text').last().innerText()).trim();
-        console.log(`     Auros → ${t2.replace(/\s+/g, ' ').slice(0, 400)}`);
-        const funciones2 = await page.locator('.msg-ai').last().innerText();
-        ok(/Q\s?[\d,]{2,}/.test(t2) && /\d+ funci[oó]n/.test(funciones2), `cliente "${cliente}" últimos 3 meses: responde con cifras de tools (${funciones2.match(/\d+ funci[oó]n(es)?/)?.[0] ?? 'sin tools'})`);
-        ok((await desborde()) <= 1, 'dos respuestas en pantalla, sin desborde');
-        const inputVisible = await page.locator('textarea').evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; });
-        ok(inputVisible, 'con la conversación larga, el campo para preguntar sigue a la vista (no se va abajo)');
-        await page.screenshot({ path: path.join(SHOTS, 'chat-respuesta-2.png') });
-      }
+      // El historial se conserva: recargar la página (como cerrar y abrir la app) deja la conversación.
+      await page.reload();
+      await page.waitForFunction(() => document.querySelectorAll('[data-respuesta]').length >= 1, null, { timeout: 20_000 }).catch(() => null);
+      ok(await respuestas.count() === 1 && (await page.locator('[data-cifra]').count()) === nCifras, 'al recargar, la conversación sigue ahí (historial guardado en el teléfono por usuario)');
+
+      // Modo conversación: se activa con un toque y queda marcado.
+      const conv = page.getByRole('button', { name: /Conversación/ });
+      if (await conv.count()) {
+        await conv.click();
+        ok((await conv.getAttribute('aria-pressed')) === 'true' && /activada/.test(await conv.innerText()), 'modo «conversación» (lee cada respuesta) se activa y queda marcado');
+        await conv.click();
+      } else ok(false, 'modo «conversación» disponible (síntesis de voz del navegador)');
+
+      // Borrador de mensaje: la respuesta del chat se simula (el borrador real lo arma prepararMensaje, probado en
+      // validate-auros-movil); «Enviar» pega contra la ruta REAL, que debe rechazar a este usuario (sin permiso).
+      const BORRADOR = { para: [{ id: 'user_e2e_no_existe', nombre: 'E2E Destinataria', rol: 'contador' }], asunto: 'E2E asunto', cuerpo: 'E2E texto del mensaje', contexto: { texto: 'factura E2E-1 · Q4,000.00 · vencida hace 12 días', url: '/facturacion' } };
+      await page.route('**/api/ai/chat', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, respuesta: 'Te dejé el borrador; revisalo y tocá Enviar.', funcionesUsadas: [{ nombre: 'prepararMensaje', argumentos: {} }], costoUSD: 0, ms: 1, consumoMensual: 1, limite: 100, borrador: BORRADOR, detalle: null }) }));
+      await page.locator('textarea').last().fill('Mandale a E2E Destinataria: prueba');
+      await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+      await page.locator('[data-borrador="pendiente"]').waitFor({ timeout: 20_000 });
+      await page.unroute('**/api/ai/chat');
+      const tarjeta = page.locator('[data-borrador]').last();
+      const txtTarjeta = await tarjeta.innerText();
+      ok(/todavía no se envió/i.test(txtTarjeta) && /E2E Destinataria/.test(txtTarjeta) && /factura E2E-1/.test(txtTarjeta) && await tarjeta.getByRole('button', { name: 'Enviar' }).count() === 1 && await tarjeta.getByRole('button', { name: 'Cancelar' }).count() === 1,
+        'el borrador se muestra como tarjeta: destinatarios, asunto y texto editables, contexto, «Enviar» y «Cancelar»');
+      await tarjeta.locator('input').fill('E2E asunto editado');
+      const pedido = page.waitForResponse(r => r.url().endsWith('/api/auros/mensajes') && r.request().method() === 'POST');
+      await tarjeta.getByRole('button', { name: 'Enviar' }).click();
+      const resp = await pedido;
+      const cuerpoResp = await resp.json().catch(() => ({})) as { ok?: boolean; motivo?: string };
+      const cuerpoPedido = resp.request().postDataJSON() as { para: string[]; asunto: string };
+      ok(cuerpoPedido.asunto === 'E2E asunto editado' && cuerpoPedido.para.join() === 'user_e2e_no_existe', '«Enviar» manda el texto editado y los ids de los destinatarios');
+      ok(resp.status() === 403 && cuerpoResp.ok === false && cuerpoResp.motivo === 'sin_permiso', `la ruta real rechaza a un usuario sin el permiso auros_enviar (${resp.status()} ${cuerpoResp.motivo ?? ''})`);
+      await page.locator('[data-borrador] [role="alert"]').waitFor({ timeout: 10_000 });
+      ok((await tarjeta.getAttribute('data-borrador')) === 'pendiente' && /permiso/i.test(await tarjeta.innerText()), 'la tarjeta muestra el motivo y el borrador sigue sin enviar');
+      await tarjeta.getByRole('button', { name: 'Cancelar' }).click();
+      ok((await tarjeta.getAttribute('data-borrador')) === 'cancelado' && await tarjeta.getByRole('button', { name: 'Enviar' }).count() === 0, '«Cancelar» descarta el borrador (ya no se puede enviar)');
+      await page.screenshot({ path: path.join(SHOTS, 'chat-borrador.png') });
+      const sinSesion = await (await chromium.launch({ executablePath: CHROME, headless: true })).newContext().then(async c => {
+        const r = await c.request.post(`${BASE}/api/auros/mensajes`, { data: BORRADOR, maxRedirects: 0 }).catch(() => null);
+        const st = r?.status() ?? 0; await c.browser()?.close(); return st;
+      });
+      ok(sinSesion !== 200 && sinSesion >= 300, `la ruta de envío sin sesión no responde 200 (${sinSesion})`);
+      const { count: registros } = await sb.from('auros_mensaje').select('id', { count: 'exact', head: true }).eq('asunto', 'E2E asunto editado');
+      ok((registros ?? 0) === 0, 'después de todo eso no quedó ningún mensaje registrado');
+
+      // Mensajes recibidos (la campana) y el inicio según el usuario.
+      await page.goto(`${BASE}/m/mensajes`);
+      ok(/No tenés mensajes|mensaje/i.test(await page.locator('main').innerText()), 'la pantalla de mensajes recibidos abre desde la campana');
+      ok((await desborde()) <= 1, 'mensajes: sin scroll horizontal');
       ok(erroresConsola.length === 0, `sin errores de JavaScript en la página${erroresConsola.length ? `: ${erroresConsola[0]}` : ''}`);
     } else {
       // ── Captura ──

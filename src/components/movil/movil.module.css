@@ -90,6 +90,80 @@
 .enviar:disabled { opacity: 0.4; }
 .pie { font-size: 11px; color: var(--ink-4); text-align: center; padding: 0 12px 6px; background: var(--paper); }
 
+/* ── Auros: cifras, voz y borrador de mensaje ── */
+.respuesta { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.respuesta .burbujaAuros { align-self: flex-start; }
+.cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cifrasUna { display: grid; grid-template-columns: 1fr; }
+.cifra { background: var(--paper); border: 1px solid var(--line-3); border-radius: 14px; padding: 10px 12px; min-width: 0; }
+.cifraValor { font-size: 19px; font-weight: 600; margin: 2px 0 3px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.accionesRespuesta { display: flex; gap: 14px; flex-wrap: wrap; padding: 0 4px; }
+.accion {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 0;
+  background: none; border: 0; font-family: inherit; font-size: 13px; color: var(--ink-3); text-decoration: none;
+}
+.microfono {
+  width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0; border: 1px solid var(--line-2);
+  background: #fff; color: var(--ink); display: flex; align-items: center; justify-content: center;
+}
+.microfono:disabled { opacity: 0.5; }
+.microfonoActivo { background: var(--wine); border-color: var(--wine); color: #fff; animation: pulso 1.2s ease-in-out infinite; }
+@keyframes pulso { 0%, 100% { box-shadow: 0 0 0 0 rgba(138, 42, 42, 0.35); } 50% { box-shadow: 0 0 0 8px rgba(138, 42, 42, 0); } }
+.girando { animation: girar 0.9s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .microfonoActivo, .girando { animation: none; } }
+.dictando { font-size: 13px; color: var(--wine); padding: 6px 14px; background: var(--paper); border-top: 1px solid var(--line-3); }
+.avisoVoz {
+  display: flex; gap: 10px; align-items: center; justify-content: space-between;
+  font-size: 13px; padding: 8px 14px; background: #fff4d6; border-top: 1px solid #e0b84a;
+}
+.pieBtn { background: none; border: 0; font-family: inherit; font-size: 11px; color: var(--ink-3); text-decoration: underline; padding: 6px 0; display: inline-flex; align-items: center; gap: 3px; }
+.pieBtnActivo { color: var(--ink); font-weight: 600; }
+.borrador {
+  background: #fff; border: 1px solid var(--line-2); border-radius: 14px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.borrador[data-borrador="cancelado"] { opacity: 0.6; }
+.borradorTitulo { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); }
+.borradorPara { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; padding: 4px 10px;
+  border-radius: 999px; background: var(--paper); border: 1px solid var(--line-2);
+}
+.chip button { background: none; border: 0; padding: 4px; margin: -4px -6px -4px 0; color: var(--ink-3); display: inline-flex; }
+.borradorTexto { font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.borradorContexto { font-size: 13px; color: var(--ink-2); background: var(--paper); border-left: 3px solid var(--line-2); border-radius: 4px; padding: 7px 10px; }
+.borradorBotones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.botonPrimario, .botonSecundario { min-height: 46px; border-radius: 12px; font-family: inherit; font-size: 15px; font-weight: 600; }
+.botonPrimario { background: var(--ink); color: #FBF7EC; border: 1px solid var(--ink); }
+.botonSecundario { background: #fff; color: var(--ink); border: 1px solid var(--line-2); }
+.botonPrimario:disabled, .botonSecundario:disabled { opacity: 0.5; }
+
+/* ── Cabecera: campana y menú ── */
+.headBtn {
+  position: relative; width: 40px; height: 40px; border-radius: 10px; border: 0; background: none; color: var(--ink);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; text-decoration: none;
+}
+.globo {
+  position: absolute; top: 3px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--wine); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}
+.menu {
+  position: absolute; top: 100%; right: 8px; z-index: 30; min-width: 220px; background: #fff;
+  border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); padding: 6px;
+}
+.menu a { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 10px; font-size: 15px; color: var(--ink); text-decoration: none; min-height: 44px; }
+.menu a[aria-current="page"] { background: var(--paper); font-weight: 600; }
+.fondoMenu { position: fixed; inset: 0; z-index: 20; background: transparent; border: 0; }
+
+/* ── Mensajes recibidos ── */
+.listaMensajes { list-style: none; margin: 0; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 10px; }
+.mensajeRecibido { background: var(--paper); border: 1px solid var(--line-3); border-radius: 14px; padding: 12px 14px; }
+.mensajeNuevo { border-color: var(--ink); }
+.mensajeCabeza { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--ink-3); margin-bottom: 4px; }
+.mensajeAsunto { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.mensajeCuerpo { font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+
 /* ── Captura ── */
 .captura { padding: 16px; display: flex; flex-direction: column; gap: 14px; padding-bottom: 32px; }
 .tipos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }

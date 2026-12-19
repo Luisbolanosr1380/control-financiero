@@ -8,6 +8,8 @@
 import { useEffect, useState } from 'react';
 import type { Role } from '@/lib/auth/allowlist';
 import { PERMISSIONS } from '@/lib/auth/permissions';
+import type { BorradorMensaje } from '@/lib/auros/mensajes-reglas';
+import type { EnlaceDetalle } from '@/lib/movil/respuesta';
 
 export interface ChatMensaje {
   rol: 'user' | 'assistant';
@@ -15,6 +17,12 @@ export interface ChatMensaje {
   funcionesUsadas?: Array<{ nombre: string; argumentos: unknown }>;
   costoUSD?: number;
   ms?: number;
+  /** Solo en el teléfono: pantalla donde está el detalle de la respuesta. */
+  detalle?: EnlaceDetalle | null;
+  /** Solo en el teléfono: borrador de mensaje que armó Auros, con lo que pasó después (lo decide el usuario). */
+  borrador?: BorradorMensaje | null;
+  borradorEstado?: 'pendiente' | 'enviado' | 'cancelado';
+  borradorNota?: string;
 }
 
 interface ChatResponse {
@@ -28,6 +36,8 @@ interface ChatResponse {
   limite?: number | null;
   mensaje?: string;
   consumoActual?: number;
+  detalle?: EnlaceDetalle | null;
+  borrador?: BorradorMensaje | null;
 }
 
 export function useAurosChat(args: {
@@ -37,8 +47,11 @@ export function useAurosChat(args: {
   consumoMensual: number;
   limiteMensual: number;
   onDespuesDeEnviar?: () => void;
+  /** 'movil' = la app del teléfono (respuestas cortas, tarjetas, borradores). Escritorio no lo manda. */
+  canal?: 'movil';
+  onRespuesta?: (m: ChatMensaje) => void;
 }) {
-  const { rol, mensajes, setMensajes, consumoMensual, limiteMensual, onDespuesDeEnviar } = args;
+  const { rol, mensajes, setMensajes, consumoMensual, limiteMensual, onDespuesDeEnviar, canal, onRespuesta } = args;
   const tienePermiso = PERMISSIONS[rol].aurosChat;
   const [consumoVivo, setConsumoVivo] = useState<number>(consumoMensual);
   const [limiteVivo, setLimiteVivo] = useState<number>(limiteMensual);
@@ -62,7 +75,7 @@ export function useAurosChat(args: {
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: historial, newMessage: msg }),
+        body: JSON.stringify({ messages: historial, newMessage: msg, ...(canal ? { canal } : {}) }),
       });
       const data: ChatResponse = await res.json();
       // El backend devuelve mensaje legible para LIMITE_ALCANZADO / SIN_PERMISO
@@ -72,13 +85,17 @@ export function useAurosChat(args: {
         if (typeof data.limite === 'number') setLimiteVivo(data.limite);
         return;
       }
-      setMensajes(prev => [...prev, {
+      const respuesta: ChatMensaje = {
         rol: 'assistant',
         contenido: data.respuesta!,
         funcionesUsadas: data.funcionesUsadas,
         costoUSD: data.costoUSD,
         ms: data.ms,
-      }]);
+        ...(data.detalle ? { detalle: data.detalle } : {}),
+        ...(data.borrador ? { borrador: data.borrador, borradorEstado: 'pendiente' as const } : {}),
+      };
+      setMensajes(prev => [...prev, respuesta]);
+      onRespuesta?.(respuesta);
       if (typeof data.consumoMensual === 'number') setConsumoVivo(data.consumoMensual);
       if (typeof data.limite === 'number') setLimiteVivo(data.limite);
     } catch (e) {
