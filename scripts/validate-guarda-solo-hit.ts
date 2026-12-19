@@ -54,7 +54,7 @@ const SOLO_LECTURA = new Set([
   'audit-facturas.ts', 'audit-planilla.ts', 'diff-datasource.ts', 'dryrun-cobro-por-prueba.ts', 'dryrun-fecha-resultado.ts',
   'e2e-detalle-overflow.ts', 'e2e-en-proceso.ts', 'e2e-facturas-buscar.ts', 'e2e-identificar-retencion.ts', 'e2e-mapa-precios.ts', 'e2e-produccion-mensual.ts', 'e2e-tarifario-lista.ts',
   'medir-anular-libera.ts', 'medir-en-proceso.ts', 'medir-facturacion-seguimiento.ts', 'medir-identificar-retencion.ts', 'medir-meta.ts', 'medir-paquete-varios-nit.ts', 'medir-precio-especial.ts', 'medir-recordatorios.ts',
-  'smoke-render.ts', 'validate-en-proceso.ts', 'validate-frontera-cliente.ts', 'validate-honorarios.ts', 'validate-lecturas-paginadas.ts', 'validate-permisos.ts',
+  'smoke-render.ts', 'validate-auros-modelo.ts', 'validate-en-proceso.ts', 'validate-frontera-cliente.ts', 'validate-honorarios.ts', 'validate-lecturas-paginadas.ts', 'validate-permisos.ts',
   '_solo-hit.ts', 'validate-guarda-solo-hit.ts',
 ]);
 

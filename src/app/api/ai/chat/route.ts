@@ -1,5 +1,4 @@
 import { generateText, type CoreMessage } from 'ai';
-import { google } from '@ai-sdk/google';
 import { aiTools } from '@/lib/ai/tools';
 import { calcularCostoUSD } from '@/lib/db/ai-analisis';
 import { getSesion } from '@/lib/auth/guard';
@@ -8,11 +7,12 @@ import { registrarUsoAuros, getConsumoMensual } from '@/lib/db/uso-auros';
 import { getServiciosActivos, describirLineasParaPrompt } from '@/lib/db/lineas-negocio';
 import { buildSystemPrompt, hoyGuatemala } from '@/lib/ai/system-prompt';
 import { cifrasNuevas } from '@/lib/ai/guardas';
+import { googleConHerramientas as google, MODELO_AUROS } from '@/lib/ai/modelo';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const MODELO = 'gemini-2.5-flash';
+const MODELO = MODELO_AUROS;
 const MAX_STEPS = 8;
 
 interface ChatRequest {
