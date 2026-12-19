@@ -8,6 +8,7 @@
  */
 
 import { airtable, USE_MOCK } from './airtable';
+import { fetchAll } from '../supabase/client';
 import { GASTOS_TABLE_ID, GASTOS_FIELDS, type EstadoGasto, type MetodoPagoGasto } from '@/lib/airtable/gastos-fields';
 
 export interface Gasto {
@@ -198,4 +199,18 @@ export async function getGastosPorProveedor(proveedorId: string): Promise<{ cant
 
 export async function getGastosPorCC(centroCostoId: string, anio?: number, mes?: number): Promise<GastosDelMesResult> {
   return getGastosDelMes(anio, mes, centroCostoId);
+}
+
+/* ── Gastos por fecha (Supabase) ────────────────────────────────────────────────────────────────
+ * `getGastos` de arriba es la lectura vieja de Airtable. Los gastos nacen y viven en Supabase (flag 'gastos'):
+ * esta es la lectura por fecha del gasto que usa Auros para «¿cuánto gastamos hoy / esta semana?».
+ * Misma tabla y misma exclusión de anulados que las cuentas por pagar de /tesoreria. Solo lectura. */
+export interface GastoRegistrado { fecha: string; /** total del documento, con IVA */ monto: number; /** sin IVA; null si el gasto no lo trae */ base: number | null; estado: string }
+
+/** Todos los gastos con fecha, sin los anulados. */
+export async function getGastosRegistrados(): Promise<GastoRegistrado[]> {
+  const filas = await fetchAll<Record<string, unknown>>('gastos', { select: 'fecha, monto, base, estado' });
+  return filas
+    .filter(g => g.fecha && !/^anulado$/i.test(String(g.estado ?? '').trim()))
+    .map(g => ({ fecha: String(g.fecha).slice(0, 10), monto: num(g.monto), base: g.base === null || g.base === undefined ? null : num(g.base), estado: String(g.estado ?? '').trim() }));
 }

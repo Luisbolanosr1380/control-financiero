@@ -11,7 +11,17 @@ export type PeriodoNombre =
   | 'ultimos_3_meses'
   | 'ultimos_6_meses'
   | 'ytd'
-  | 'rango';
+  | 'rango'
+  // Auros al día: los periodos que la gente usa. Todos en días calendario de Guatemala.
+  | 'hoy'
+  | 'ayer'
+  | 'semana_actual'      // lunes → hoy (la semana va de lunes a domingo)
+  | 'semana_pasada'      // lunes → domingo de la semana anterior
+  | 'ultimos_7_dias'     // hoy y los 6 días anteriores
+  | 'ultimos_30_dias';   // hoy y los 29 días anteriores
+
+/** Todos los nombres de periodo, en el orden en que se le ofrecen a Auros. */
+export const PERIODOS_NOMBRES = ['hoy', 'ayer', 'semana_actual', 'semana_pasada', 'ultimos_7_dias', 'ultimos_30_dias', 'mes_actual', 'mes_anterior', 'ultimos_3_meses', 'ultimos_6_meses', 'ytd', 'rango'] as const satisfies readonly PeriodoNombre[];
 
 export interface PeriodoMetadata {
   periodo_solicitado: PeriodoNombre;
@@ -22,6 +32,35 @@ export interface PeriodoMetadata {
   dias_totales: number;            // días que dura el período completo
   pct_transcurrido: number;        // 0–100
   etiqueta_humana: string;         // p.ej. "mayo 2026 (en curso, 29/31 días)"
+  /** Hasta dónde hay datos: `fecha_hasta`, o hoy si el periodo sigue en curso. YYYY-MM-DD. */
+  fecha_corte: string;
+  /** El rango exacto en palabras, hasta `fecha_corte`: «del lunes 14 al sábado 19 de diciembre de 2026». Es lo que Auros le dice al usuario. */
+  rango_texto: string;
+}
+
+const DIAS_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const aFecha = (isoDia: string): Date => { const [y, m, d] = isoDia.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+
+/** 'YYYY-MM-DD' ± n días (calendario). */
+export function sumarDiasIso(isoDia: string, n: number): string {
+  const d = aFecha(isoDia); d.setDate(d.getDate() + n); return iso(d);
+}
+/** El lunes de la semana (lunes a domingo) de un día. */
+export function lunesDe(isoDia: string): string {
+  return sumarDiasIso(isoDia, -((aFecha(isoDia).getDay() + 6) % 7));
+}
+/** «sábado 19 de diciembre de 2026». */
+export function textoDia(isoDia: string): string {
+  const d = aFecha(isoDia);
+  return `${DIAS_SEMANA[d.getDay()]} ${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`;
+}
+/** El rango en palabras, sin repetir mes ni año cuando coinciden: «del lunes 14 al sábado 19 de diciembre de 2026». Un solo día: «el sábado 19 de diciembre de 2026». */
+export function textoRango(desde: string, hasta: string): string {
+  if (desde === hasta) return `el ${textoDia(desde)}`;
+  const a = aFecha(desde), b = aFecha(hasta);
+  const mismoAnio = a.getFullYear() === b.getFullYear(), mismoMes = mismoAnio && a.getMonth() === b.getMonth();
+  const ini = `${DIAS_SEMANA[a.getDay()]} ${a.getDate()}${mismoMes ? '' : ` de ${MESES[a.getMonth()]}`}${mismoAnio ? '' : ` de ${a.getFullYear()}`}`;
+  return `del ${ini} al ${textoDia(hasta)}`;
 }
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -114,6 +153,40 @@ export function resolverPeriodo(
       etiqueta = `${args.desde} → ${args.hasta}${estado === 'en_curso' ? ' (en curso)' : ''}`;
       break;
     }
+    case 'hoy': {
+      desde = hoy; hastaInterno = hoy; hastaParaCorte = hoy;
+      estado = 'en_curso';   // el día no terminó: todavía pueden entrar facturas y cobros
+      etiqueta = `hoy, ${textoDia(iso(hoy))} (el día sigue en curso)`;
+      break;
+    }
+    case 'ayer': {
+      desde = aFecha(sumarDiasIso(iso(hoy), -1)); hastaInterno = desde; hastaParaCorte = desde;
+      estado = 'cerrado';
+      etiqueta = `ayer, ${textoDia(iso(desde))}`;
+      break;
+    }
+    case 'semana_actual': {
+      const lunes = lunesDe(iso(hoy));
+      desde = aFecha(lunes); hastaInterno = aFecha(sumarDiasIso(lunes, 6)); hastaParaCorte = hoy;
+      estado = 'en_curso';
+      etiqueta = `esta semana, ${textoRango(lunes, iso(hoy))} (en curso)`;
+      break;
+    }
+    case 'semana_pasada': {
+      const lunes = sumarDiasIso(lunesDe(iso(hoy)), -7);
+      desde = aFecha(lunes); hastaInterno = aFecha(sumarDiasIso(lunes, 6)); hastaParaCorte = hastaInterno;
+      estado = 'cerrado';
+      etiqueta = `la semana pasada, ${textoRango(lunes, sumarDiasIso(lunes, 6))}`;
+      break;
+    }
+    case 'ultimos_7_dias':
+    case 'ultimos_30_dias': {
+      const n = periodo === 'ultimos_7_dias' ? 7 : 30;
+      desde = aFecha(sumarDiasIso(iso(hoy), -(n - 1))); hastaInterno = hoy; hastaParaCorte = hoy;
+      estado = 'en_curso';   // incluye hoy, que no terminó
+      etiqueta = `últimos ${n} días, ${textoRango(iso(desde), iso(hoy))} (incluye hoy)`;
+      break;
+    }
     default: throw new Error(`Periodo desconocido: ${periodo}`);
   }
 
@@ -130,6 +203,8 @@ export function resolverPeriodo(
     dias_totales,
     pct_transcurrido,
     etiqueta_humana: etiqueta,
+    fecha_corte: iso(hastaParaCorte < desde ? desde : hastaParaCorte),
+    rango_texto: textoRango(iso(desde), iso(hastaParaCorte < desde ? desde : hastaParaCorte)),
   };
 }
 
