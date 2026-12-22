@@ -1,5 +1,5 @@
 /**
- * AUROS · MENSAJES AL EQUIPO (048) — SOLO SERVIDOR.
+ * AUROS · MENSAJES AL EQUIPO (049) — SOLO SERVIDOR.
  *
  * `enviarMensajeAuros` es el ÚNICO lugar que envía: lo llama la ruta POST /api/auros/mensajes cuando el usuario toca
  * «Enviar» en la tarjeta del borrador. La herramienta del modelo (`prepararMensaje`) no importa este módulo.

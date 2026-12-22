@@ -53,7 +53,7 @@ export default async function AdminUsuariosPage() {
     };
   });
 
-  // AUROS MÓVIL (048): inicio del teléfono y permiso de enviar, por usuario de ESTA empresa; y el registro de envíos.
+  // AUROS MÓVIL (049): inicio del teléfono y permiso de enviar, por usuario de ESTA empresa; y el registro de envíos.
   const [ajustes, registro] = await Promise.all([
     getAjustesDeTodos().catch(() => ({ disponible: false, porEmail: {} as Record<string, AjustesUsuario> })),
     registroDeMensajes().catch(() => ({ disponible: false, mensajes: [] as MensajeRegistro[] })),

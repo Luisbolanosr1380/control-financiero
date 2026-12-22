@@ -79,7 +79,7 @@ export async function POST(req: Request) {
   const historial: CoreMessage[] = (body.messages ?? []).map(m => ({ role: m.role, content: m.content }));
   const messages: CoreMessage[] = [...historial, { role: 'user', content: nuevo }];
 
-  // AUROS MÓVIL (048): el canal cambia solo la forma de la respuesta. `prepararMensaje` (arma un borrador, no envía)
+  // AUROS MÓVIL (049): el canal cambia solo la forma de la respuesta. `prepararMensaje` (arma un borrador, no envía)
   // se le da al modelo únicamente en el teléfono y si el usuario tiene el permiso por usuario `auros_enviar`.
   const canal = body.canal === 'movil' ? 'movil' as const : 'escritorio' as const;
   const puedeEnviar = canal === 'movil' && (await getAjustesUsuario(email)).aurosEnviar;

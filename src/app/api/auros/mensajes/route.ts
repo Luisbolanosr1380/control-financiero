@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 /**
- * AUROS · ENVIAR UN MENSAJE AL EQUIPO (048). La llama SOLO el botón «Enviar» de la tarjeta del borrador: el modelo
+ * AUROS · ENVIAR UN MENSAJE AL EQUIPO (049). La llama SOLO el botón «Enviar» de la tarjeta del borrador: el modelo
  * no tiene ninguna herramienta que llegue acá.
  *
  * Todo se valida de nuevo en el servidor (enviarMensajeAuros): sesión con rol en esta empresa, permiso por usuario

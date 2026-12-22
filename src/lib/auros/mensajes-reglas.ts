@@ -116,7 +116,7 @@ export const MENSAJE_MOTIVO: Record<string, string> = {
   asunto_largo: `El asunto no puede pasar de ${MAX_ASUNTO} caracteres.`,
   cuerpo_largo: `El texto no puede pasar de ${MAX_CUERPO} caracteres.`,
   limite_diario: `Llegaste al límite de ${LIMITE_MENSAJES_DIA} mensajes por día. Mañana podés enviar más.`,
-  sin_tabla: 'Los mensajes todavía no están habilitados en esta base (falta aplicar la migración 048).',
+  sin_tabla: 'Los mensajes todavía no están habilitados en esta base (falta aplicar la migración 049).',
   error: 'No se pudo enviar el mensaje.',
 };
 

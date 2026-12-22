@@ -5,7 +5,7 @@ import { COOKIE_USO_MOVIL } from '@/lib/movil/secciones';
 export const dynamic = 'force-dynamic';
 
 /**
- * AUROS MÓVIL (048): la app del teléfono pasó DIAS_SIN_USO_MOVIL días sin abrirse (lo detecta el middleware).
+ * AUROS MÓVIL (049): la app del teléfono pasó DIAS_SIN_USO_MOVIL días sin abrirse (lo detecta el middleware).
  * Se cierra la sesión de Clerk y se manda al login, que después vuelve a /m. La marca de último uso se borra para
  * que el próximo ingreso arranque la cuenta de nuevo.
  */

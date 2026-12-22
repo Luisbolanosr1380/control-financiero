@@ -11,7 +11,7 @@ interface TopbarProps {
   aiOpen: boolean;
   setAiOpen: (open: boolean) => void;
   onSearch: () => void;
-  /** Mensajes de Auros sin leer (048). La campana solo aparece si hay alguno o si ya se está en /mensajes. */
+  /** Mensajes de Auros sin leer (049). La campana solo aparece si hay alguno o si ya se está en /mensajes. */
   mensajesSinLeer?: number;
 }
 

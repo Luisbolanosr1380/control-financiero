@@ -156,7 +156,7 @@ export async function revocarInvitacionAction(invitacionId: string): Promise<Res
 }
 
 /**
- * AUROS MÓVIL (048): con qué arranca la app del teléfono y si el usuario puede enviar mensajes desde Auros.
+ * AUROS MÓVIL (049): con qué arranca la app del teléfono y si el usuario puede enviar mensajes desde Auros.
  * Es de ESTA empresa (vive en su base, no en Clerk): alcanza con ser admin acá. Solo para usuarios con acceso a
  * esta empresa; el permiso de enviar además exige un rol con Auros.
  */

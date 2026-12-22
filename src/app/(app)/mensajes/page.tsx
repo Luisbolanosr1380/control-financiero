@@ -7,7 +7,7 @@ import { ListaMensajes } from '@/components/auros/lista-mensajes';
 
 export const dynamic = 'force-dynamic';
 
-/** La campana en escritorio (048): mensajes que le mandaron al usuario desde Auros. En un teléfono abre la versión móvil. */
+/** La campana en escritorio (049): mensajes que le mandaron al usuario desde Auros. En un teléfono abre la versión móvil. */
 export default async function MensajesPage() {
   if (esTelefono((await headers()).get('user-agent'))) redirect('/m/mensajes');
   const { email, rol } = await getSesion();

@@ -1,8 +1,8 @@
 /**
- * AJUSTES POR USUARIO (048) — con qué pantalla arranca la app del teléfono y si puede enviar mensajes desde Auros.
+ * AJUSTES POR USUARIO (049) — con qué pantalla arranca la app del teléfono y si puede enviar mensajes desde Auros.
  *
  * Los usuarios viven en Clerk; acá solo se guarda lo que es de ESTA empresa, con el correo como llave.
- * Sin fila (o sin la migración 048 aplicada) valen los valores por defecto: arranca como siempre y no envía.
+ * Sin fila (o sin la migración 049 aplicada) valen los valores por defecto: arranca como siempre y no envía.
  */
 import 'server-only';
 import { supabase } from '../supabase/client';
@@ -52,5 +52,5 @@ export async function guardarAjustesUsuario(email: string, ajustes: AjustesUsuar
     email: llave(email), inicio_movil: ajustes.inicioMovil, auros_enviar: ajustes.aurosEnviar === true,
     actualizado_por: llave(actor), updated_at: new Date().toISOString(),
   }, { onConflict: 'email' });
-  if (error) throw new Error(faltaTabla(error) ? 'Falta aplicar la migración 048 en esta base.' : `usuario_ajustes: ${error.message}`);
+  if (error) throw new Error(faltaTabla(error) ? 'Falta aplicar la migración 049 en esta base.' : `usuario_ajustes: ${error.message}`);
 }

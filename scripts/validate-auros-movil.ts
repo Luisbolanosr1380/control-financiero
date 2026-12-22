@@ -1,11 +1,11 @@
 /**
- * AUROS MÓVIL PARA GERENCIA (048) — validador.
+ * AUROS MÓVIL PARA GERENCIA (049) — validador.
  *
  *  A. Puro: inicio del teléfono por usuario, sesión vencida por días sin uso, destinatarios (nombre, equipo, ambiguo,
  *     externo), enlace interno, tarjetas de cifras, texto para voz, «Ver detalle» y el bloque del prompt del canal.
  *  B. Estático: `prepararMensaje` no puede enviar ni escribir; la ruta de envío valida la sesión y delega en el único
  *     módulo que envía; el chat solo entrega la herramienta en el teléfono y con permiso; el audio no se guarda.
- *  C. Contra HIT (necesita la migración 048 aplicada): `prepararMensaje` no deja ningún registro ni correo; el envío
+ *  C. Contra HIT (necesita la migración 049 aplicada): `prepararMensaje` no deja ningún registro ni correo; el envío
  *     rechaza sin sesión, sin permiso y con destinatario externo; un envío válido queda registrado, con su aviso en la
  *     plataforma y el correo (simulado: CORREO_MOCK) con «responder a» el remitente; límite diario. Todo con usuarios
  *     ficticios (prefijo aur-movil-) y limpiado al final.
@@ -132,10 +132,10 @@ const correo = (n: string) => `${PREFIJO}${n}${DOMINIO}`;
     'voz: dictado del navegador, grabación de respaldo y lectura en voz alta; el dictado nunca envía solo');
   const mw = leer('src/middleware.ts');
   ok(/sesionMovilVencida\(/.test(mw) && /COOKIE_USO_MOVIL/.test(mw) && !/\b14\b/.test(mw), 'el middleware usa la constante de días sin uso (no un número suelto)');
-  const mig = leer('supabase/migrations/048_auros_movil_gerencia.sql');
+  const mig = leer('supabase/migrations/049_auros_movil_gerencia.sql');
   ok(/inicio_movil\s+text not null default 'menu' check \(inicio_movil in \('auros', 'resumen', 'menu'\)\)/.test(mig) && /auros_enviar\s+boolean not null default false/.test(mig)
     && (mig.match(/enable row level security/g) ?? []).length === 3 && (mig.match(/revoke all on \w+ from anon, authenticated/g) ?? []).length === 3 && !/\bdrop\b|\btruncate\b/i.test(sinComentarios(mig).replace(/--.*$/gm, '')),
-    '048: inicio_movil con su CHECK, auros_enviar apagado por defecto, las tres tablas con RLS y solo service_role, sin drop');
+    '049: inicio_movil con su CHECK, auros_enviar apagado por defecto, las tres tablas con RLS y solo service_role, sin drop');
   ok(/start_url: '\/m'/.test(leer('src/app/manifest.ts')), 'la app instalada sigue abriendo en /m (que ahora respeta la preferencia del usuario)');
 
   /* ───────────── C. Contra HIT ───────────── */
@@ -144,14 +144,14 @@ const correo = (n: string) => `${PREFIJO}${n}${DOMINIO}`;
   const { error: eAjustes } = await sb.from('usuario_ajustes').select('email').limit(1);
   const A = await import('../src/lib/db/usuario-ajustes');
   if (eTabla || eAjustes) {
-    ok(A.faltaTabla(eTabla ?? eAjustes), `sin la 048 la app lo reconoce como «falta la tabla» (${(eTabla ?? eAjustes)!.message.slice(0, 60)})`);
+    ok(A.faltaTabla(eTabla ?? eAjustes), `sin la 049 la app lo reconoce como «falta la tabla» (${(eTabla ?? eAjustes)!.message.slice(0, 60)})`);
     const aj = await A.getAjustesUsuario(correo('roberto'));
-    ok(aj.inicioMovil === 'menu' && aj.aurosEnviar === false, 'sin la 048: todos arrancan como siempre y nadie puede enviar');
+    ok(aj.inicioMovil === 'menu' && aj.aurosEnviar === false, 'sin la 049: todos arrancan como siempre y nadie puede enviar');
     const { enviarMensajeAuros } = await import('../src/lib/auros/mensajes');
     const r = await enviarMensajeAuros({ email: correo('roberto'), nombre: 'AURM Roberto Prueba', rol: 'admin' }, { para: ['u_and'], asunto: 'a', cuerpo: 'b' }, { directorio: DIR });
-    ok(!r.ok && r.estado === 403, 'sin la 048: enviar se rechaza (sin permiso)');
+    ok(!r.ok && r.estado === 403, 'sin la 049: enviar se rechaza (sin permiso)');
     for (const m of ['prepararMensaje no deja registro ni correo', 'rechazo sin sesión / sin permiso / destinatario externo contra la base', 'el envío válido queda registrado con su aviso', 'límite diario'])
-      pendiente(`${m} — falta aplicar la migración 048 en HIT`);
+      pendiente(`${m} — falta aplicar la migración 049 en HIT`);
   } else {
     await limpiar();
     const { ultimosMock } = await import('../src/lib/correo/resend');

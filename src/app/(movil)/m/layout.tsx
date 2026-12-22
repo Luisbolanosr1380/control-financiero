@@ -23,7 +23,7 @@ export default async function MovilLayout({ children }: { children: React.ReactN
   }
   const secciones = seccionesMovil(rol);
   if (secciones.length === 0) redirect('/dashboard');
-  // 048: preferencia de inicio del usuario y avisos sin leer (las dos lecturas degradan a «como siempre» si fallan).
+  // 049: preferencia de inicio del usuario y avisos sin leer (las dos lecturas degradan a «como siempre» si fallan).
   const [ajustes, sinLeer] = await Promise.all([getAjustesUsuario(email), mensajesSinLeer(email)]);
 
   return (

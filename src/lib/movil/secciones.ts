@@ -66,7 +66,7 @@ export function esTelefono(userAgent: string | null | undefined): boolean {
   return /iPhone|iPod|Android.+Mobile|Windows Phone|Mobile Safari(?!.*iPad)/i.test(ua) && !/iPad|Tablet/i.test(ua);
 }
 
-/* ───────────── AUROS MÓVIL PARA GERENCIA (048) ───────────── */
+/* ───────────── AUROS MÓVIL PARA GERENCIA (049) ───────────── */
 
 /** Con qué arranca la app del teléfono, por usuario (Admin › Usuarios). 'menu' = el inicio de su rol, como siempre. */
 export const INICIOS_MOVIL = ['auros', 'resumen', 'menu'] as const;

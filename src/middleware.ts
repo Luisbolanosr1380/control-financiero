@@ -20,7 +20,7 @@ const conClerk = clerkMiddleware(async (auth, req) => {
   if (!isPublicRoute(req)) {
     await auth.protect();
   }
-  // AUROS MÓVIL (048): la app del teléfono vuelve a pedir el login si pasaron DIAS_SIN_USO_MOVIL días sin abrirla.
+  // AUROS MÓVIL (049): la app del teléfono vuelve a pedir el login si pasaron DIAS_SIN_USO_MOVIL días sin abrirla.
   // La marca de último uso es una cookie propia; al vencer se cierra la sesión de Clerk y se vuelve a entrar por /m.
   if (isMovil(req) && req.nextUrl.pathname !== '/m/sesion-vencida') {
     const ahora = Date.now();

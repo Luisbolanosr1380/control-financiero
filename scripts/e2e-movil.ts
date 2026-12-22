@@ -257,7 +257,7 @@ const SLUG = (process.env.EMPRESA_SLUG || 'golden').toLowerCase();
       ok((await page.locator('.sidebar').count()) > 0, '"Abrir igual" muestra la pantalla completa (escape para una urgencia)');
       ok(erroresConsola.length === 0, `sin errores de JavaScript${erroresConsola.length ? `: ${erroresConsola[0]}` : ''}`);
     } else if (MODO === 'chat') {
-      // ── Auros chat (048: tarjetas, voz, historial que se conserva y borrador de mensaje) ──
+      // ── Auros chat (049: tarjetas, voz, historial que se conserva y borrador de mensaje) ──
       const respuestas = page.locator('[data-respuesta]');
       const esperar = (n: number) => page.waitForFunction(k => document.querySelectorAll('[data-respuesta]').length >= k || !!document.querySelector('[data-auros-error]'), n, { timeout: 150_000 });
       const sinError = async () => { if (await page.locator('[data-auros-error]').count()) throw new Error(`Auros devolvió error: ${await page.locator('[data-auros-error]').innerText()}`); };

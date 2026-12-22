@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * AUROS MÓVIL (048) — en Admin › Usuarios: con qué arranca la app del teléfono de cada usuario, quién puede enviar
+ * AUROS MÓVIL (049) — en Admin › Usuarios: con qué arranca la app del teléfono de cada usuario, quién puede enviar
  * mensajes desde Auros y el registro de lo enviado. El servidor revalida todo (guardarAjustesUsuarioAction).
  */
 import { useState } from 'react';
@@ -44,7 +44,7 @@ export function AurosMovilAdmin({ usuarios, disponible, mensajes, limiteDiario }
 
       {!disponible && (
         <div className="card card-pad" style={{ marginBottom: 22, fontSize: 13, color: 'var(--wine)' }}>
-          Falta aplicar la migración 048 en esta base. Hasta entonces todos arrancan como siempre y nadie puede enviar mensajes.
+          Falta aplicar la migración 049 en esta base. Hasta entonces todos arrancan como siempre y nadie puede enviar mensajes.
         </div>
       )}
 

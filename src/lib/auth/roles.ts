@@ -353,7 +353,7 @@ export function decidirAcceso(args: {
  * ============================================================ */
 
 /** Prefijos de ruta que el rol `cobranza` puede abrir; cualquier otra (planilla, gastos, bancos, deudas, presupuesto, estados, admin, IA…) lo manda a /cobranza. El layout de la app lo aplica con la ruta que pone el middleware. */
-export const RUTAS_COBRANZA: readonly string[] = ['/cobranza', '/clientes', '/facturacion', '/cobros', '/por-facturar', '/tarifario', '/paquetes', '/imprimir', '/ayuda', '/empresas', '/no-acceso', '/m', '/mensajes'];   // 034: cobranza ve los paquetes · 048: y los mensajes que le escriben desde Auros
+export const RUTAS_COBRANZA: readonly string[] = ['/cobranza', '/clientes', '/facturacion', '/cobros', '/por-facturar', '/tarifario', '/paquetes', '/imprimir', '/ayuda', '/empresas', '/no-acceso', '/m', '/mensajes'];   // 034: cobranza ve los paquetes · 049: y los mensajes que le escriben desde Auros
 const RUTAS_COBRANZA_VEDADAS: readonly string[] = ['/facturacion/nueva'];
 
 export function rutaPermitidaParaRol(rol: Rol | null | undefined, ruta: string): boolean {

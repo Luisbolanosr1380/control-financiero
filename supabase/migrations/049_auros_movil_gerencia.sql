@@ -1,4 +1,4 @@
--- 048 · AUROS MÓVIL PARA GERENCIA: inicio del teléfono por usuario y mensajes al equipo
+-- 049 · AUROS MÓVIL PARA GERENCIA: inicio del teléfono por usuario y mensajes al equipo
 --
 -- Por qué: un gerente o socio abre la app del teléfono y llega directo al chat con Auros; desde ahí le puede pedir
 -- que le escriba a alguien del equipo. Auros arma el borrador y el envío lo hace SOLO el botón «Enviar» del usuario.
