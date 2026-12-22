@@ -29,7 +29,7 @@ import { Q } from '@/lib/utils';
 import { formatearFechaCompacta, formatearFechaConHora } from '@/lib/utils/fechas';
 import { ETIQUETA_DISPOSITIVO, ETIQUETA_MARCA_RED, marcaRed, resumenAperturas, textoAperturas, type AperturaLink } from '@/lib/detalle-link/aperturas';
 import { anularDetalleAction, editarEncabezadoDetalleAction, enviarDetalleAction, facturarDetalleAction, marcarAprobadaAction, marcarEnviadaAction, quitarLineaDetalleAction, reresolverPreciosAction, responderNotaDetalleAction, revocarLinkDetalleAction } from '@/app/(app)/por-facturar/actions';
-import { detalleCerrado, BADGE_DECISION_DETALLE, BADGE_ESTADO_DETALLE, ETIQUETA_CANAL_APROBACION, ETIQUETA_DECISION_DETALLE, ETIQUETA_ESTADO_DETALLE, primerDiaMesSiguiente, type CanalAprobacion, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
+import { detalleCerrado, BADGE_DECISION_DETALLE, BADGE_ESTADO_DETALLE, ETIQUETA_CANAL_APROBACION, ETIQUETA_DECISION_DETALLE, ETIQUETA_ESTADO_DETALLE, MARCA_ANTICIPADO, NOTA_ANTICIPADAS, primerDiaMesSiguiente, type CanalAprobacion, type RespuestaDetalle } from '@/lib/facturacion-agenda/detalle';
 import { huellaCorta } from '@/lib/detalle-link/publico';
 import { confirmarSubidaFirmadoAction, prepararSubidaFirmadoAction, quitarArchivoFirmadoAction } from '@/app/(app)/por-facturar/actions';
 import { ACEPTA_INPUT, ETIQUETA_MIME, MAX_ARCHIVOS_FIRMADO, MAX_BYTES_ARCHIVO, esImagen, formatearBytes, puedeAprobarEnPapelEn, puedeSubirFirmadoEn, tipoRealDe, validarArchivosDeclarados, type MimeFirmado } from '@/lib/detalle-archivo/puro';
@@ -319,7 +319,7 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
                 <td><div className="cell-strong">{l.persona}</div><div className="cell-mute" style={{ fontSize: 11 }}>{l.puesto || l.idExterno}</div></td>
                 <td style={{ fontSize: 12 }} data-solicitante={l.solicitante}>{l.solicitante || <span className="cell-mute">—</span>}</td>
                 <td className="num" style={{ fontSize: 12 }}>{l.fechaIngreso ?? '—'}</td>
-                <td><div>{l.resultado || l.servicio}</div>{l.resultado && l.resultado !== l.servicio ? <div className="cell-mute" style={{ fontSize: 11 }}>{l.servicio}</div> : null}</td>
+                <td data-anticipada={l.anticipada ? 'si' : undefined}><div>{l.resultado || l.servicio}{l.anticipada && <span className="badge badge-warn" style={{ fontSize: 10, marginLeft: 6 }} data-anticipado title={l.enCurso ? 'Facturada por anticipado: el proceso sigue en curso y no se vuelve a facturar cuando termine' : 'Se facturó por anticipado; ya terminó'}>{MARCA_ANTICIPADO}</span>}</div>{l.resultado && l.resultado !== l.servicio ? <div className="cell-mute" style={{ fontSize: 11 }}>{l.servicio}</div> : null}</td>
                 <td>{l.categoria}</td><td>{l.territorio}</td>
                 <td className="num" data-precio-especial-linea={l.precioEspecial ? 'si' : ''}>{l.incluido ? (l.precioEspecial ? <PrecioEspecialMonto tarifa={l.precioEspecial.montoTarifa} nuevo={l.monto} motivo={l.precioEspecial.motivo} cliente={l.precioEspecial.cliente} /> : <span>{Q(l.monto)}</span>) : <span className="badge badge-warn" style={{ fontSize: 10 }} title="No suma al total">no incluido · {l.motivo}</span>}{puedeAjustar && l.incluido && <PrecioEspecialBoton onClick={() => setAjustando(l.componenteId)} disabled={busy} tiene={!!l.precioEspecial} />}</td>
                 <td className="num">{l.incluido ? <span data-precio-iva={l.montoConIva}>{l.precioEspecial && <s className="cell-mute" style={{ fontSize: 11, marginRight: 5 }} title="Tarifa con IVA">{Q(l.precioEspecial.montoTarifaConIva)}</s>}<span className="cell-strong">{Q(l.montoConIva)}</span></span> : <span className="cell-mute">—</span>}</td>
@@ -339,7 +339,7 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
                     )}
                     {quitando === l.componenteId && (
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }} data-quitar-linea>
-                        <span>La prueba vuelve a la cola.</span>
+                        <span>{l.enCurso ? 'La prueba deja de estar anticipada y vuelve a «En proceso».' : 'La prueba vuelve a la cola.'}</span>
                         <label style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={difiriendo} onChange={e => setDifiriendo(e.target.checked)} data-campo="diferir" /> Diferida al {primerDiaMesSiguiente()}</label>
                         <input className="input" placeholder="Motivo (opcional)" value={motivoQuitar} onChange={e => setMotivoQuitar(e.target.value)} maxLength={300} style={{ minWidth: 180, fontSize: 12, padding: '3px 8px' }} aria-label="Motivo" />
                         <button className="btn btn-ghost" style={{ fontSize: 11, padding: '1px 6px' }} onClick={() => setQuitando(null)} disabled={busy}>Volver</button>
@@ -356,6 +356,13 @@ export function DetalleView({ datos, writeback, configurada, montoModo, correoCo
         </div>
       </div>
       </>}
+      {/* 048: pruebas facturadas por anticipado: la nota que ve el cliente y, solo acá, quién las anticipó y por qué */}
+      {doc.anticipadas > 0 && (() => { const ant = pruebas.filter(p => p.anticipadaEn && doc.incluidas.some(l => l.componenteId === p.id)); const motivos = [...new Set(ant.map(p => p.anticipadaMotivo).filter(Boolean))]; const quien = [...new Set(ant.map(p => p.anticipadaPor).filter(Boolean))]; return (
+        <div className="card" style={{ marginBottom: 14, borderColor: 'var(--burnt, #b5651d)' }} data-nota-anticipadas={doc.anticipadas}><div className="card-pad" style={{ fontSize: 13, lineHeight: 1.5 }}>
+          <strong>{doc.anticipadas} prueba{doc.anticipadas === 1 ? '' : 's'} facturada{doc.anticipadas === 1 ? '' : 's'} por anticipado.</strong> {NOTA_ANTICIPADAS}
+          <div className="cell-mute" style={{ fontSize: 12 }} data-anticipo-interno>Interno (no va al cliente): motivo «{motivos.join(' · ') || '—'}»{quien.length ? ` · marcó ${quien.join(', ')}` : ''}.</div>
+        </div></div>
+      ); })()}
       {d.notas && <div className="card" style={{ marginBottom: 14 }}><div className="card-pad" style={{ fontSize: 13 }}><strong>Notas:</strong> {d.notas}</div></div>}
       {/* 040: dato INTERNO (quién trajo el negocio). No va al PDF ni al link público. */}
       {datos.generadoPor ? <div className="card" style={{ marginBottom: 14 }} data-observaciones-internas={datos.generadoPor}><div className="card-pad" style={{ fontSize: 13 }}><span className="cell-mute">Observaciones internas:</span> <strong>{datos.generadoPor}</strong> <span className="cell-mute">· intermediario; no sale al cliente ni en el PDF ni en el link</span></div></div> : null}

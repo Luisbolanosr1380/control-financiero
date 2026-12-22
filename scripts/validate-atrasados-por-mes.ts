@@ -121,7 +121,7 @@ async function dbLocal(): Promise<Db> {
   /* ───────────── A. Estático ───────────── */
   console.log('\nA. Estático');
   const migs = fs.readdirSync(path.join(process.cwd(), 'supabase/migrations')).filter(f => /^\d{3}_.*\.sql$/.test(f) && !/ 2\.sql$/.test(f)).sort();
-  ok(migs[migs.length - 1].startsWith('046_'), `sin migración: la última sigue siendo la 046 (${migs[migs.length - 1]})`);
+  ok(!migs.some(f => /atrasad/i.test(f)), `sin migración propia: ninguna migración nueva para los atrasados por mes (última: ${migs[migs.length - 1]})`);
   const pag = rd('src/app/(app)/por-facturar/atrasados/page.tsx'), imp = rd('src/app/imprimir/atrasados/page.tsx'), tablas = rd('src/components/por-facturar/atrasados-tablas.tsx'), capa = rd('src/lib/db/atrasados-por-mes.ts'), puro = rd('src/lib/facturacion-agenda/atrasados-por-mes.ts'), lista = rd('src/components/por-facturar/por-facturar-client.tsx'), pagPf = rd('src/app/(app)/por-facturar/page.tsx'), sinMap = rd('src/components/por-facturar/sin-mapear-lista.tsx');
   ok(/await exigirPagina\('ver'\)/.test(pag) && /await exigirPagina\('ver'\)/.test(imp), "permiso: el mismo que ve Por facturar ('ver'), en la pantalla y en la versión para imprimir");
   ok(![pag, imp, tablas, capa, puro].some(x => /'use server'|\.insert\(|\.update\(|\.upsert\(|\.delete\(|\.rpc\(/.test(x)), 'solo lectura: la vista no escribe ni llama RPC propias (lee la vista de Por facturar, los detalles y las pruebas sin mapear)');

@@ -32,7 +32,7 @@ import { canonCategoria, canonTipoPrueba, formaPrecio, normalizarTexto, precioCo
 import { resolverTarifa, type Tarifa } from '@/lib/tarifario/lookup';
 import { nitComparable } from '@/lib/clientes/nit';
 import { ESTADOS_EXCLUIDOS, STATUS_COBRO_POR_FACTURAR, montoEfectivo, type ComponentePrecio, type EstadoTarifa, type ExpedienteAgenda, type ExpedienteLocal, type FuenteFechaResultado, type PruebaLocal, type Situacion } from './tipos';
-import { resultadoLegible, servicioPorEstado, situacionDePruebas } from './situacion';
+import { resultadoAnticipado, resultadoLegible, servicioPorEstado, situacionDePruebas } from './situacion';
 import { fechaResultadoDe, fechasResultadoDeAgenda } from './fecha-resultado';
 import { DETALLE_FALTA_PAGADOR, esFormaA, resolverPagador, type ContextoPagador } from './intermediarios';
 
@@ -249,6 +249,22 @@ export function pruebaEnCola(p: Pick<PruebaLocal, 'servicio' | 'situacion' | 'fa
   // 034: una prueba cubierta por un paquete prepagado ya está cobrada por el anticipo: fuera de la cola (igual que facturacion_componente_en_cola en SQL).
   return expedienteEnCola(e) && p.situacion === 'cobra' && !p.facturaId && !p.detalleId && !p.cubiertaPor && (servicioPorEstado(p.servicio) || (e.terminado && !e.cancelado));
 }
+/** 048: la prueba quedó marcada como facturada por anticipado (entró a un detalle sin resultado). */
+export const esAnticipada = (p: Pick<PruebaLocal, 'anticipadaEn'>): boolean => !!p.anticipadaEn;
+/** 048: la prueba es una línea válida de un detalle: tiene resultado cobrable, o sigue pendiente pero está marcada como anticipada. Igual que facturacion_componente_linea en SQL. */
+export const lineaDeDetalle = (p: Pick<PruebaLocal, 'situacion' | 'anticipadaEn'>): boolean => p.situacion === 'cobra' || (p.situacion === 'pendiente' && esAnticipada(p));
+/**
+ * 048: la prueba se puede facturar POR ANTICIPADO: sigue pendiente, sin factura, sin detalle, no cubierta por paquete, con
+ * precio (tarifa resuelta y monto efectivo > 0), y su expediente está vivo: no eliminado, no excluido, no cancelado, con
+ * cobro pendiente en la Agenda y no anterior al arranque. Misma regla que detalle_facturacion_crear_pruebas (p_anticipadas).
+ */
+/** 048: lo mismo que pruebaAnticipable salvo el precio (para avisar «falta el precio» en una prueba en proceso). */
+export function anticipableSalvoPrecio(p: Pick<PruebaLocal, 'situacion' | 'facturaId' | 'detalleId' | 'cubiertaPor'>, e: Omit<ExpedienteCola, 'pruebas'>): boolean {
+  return p.situacion === 'pendiente' && !p.facturaId && !p.detalleId && !p.cubiertaPor && !e.cancelado && expedienteEnCola(e);
+}
+export function pruebaAnticipable(p: Parameters<typeof anticipableSalvoPrecio>[0] & Parameters<typeof conPrecioEfectivo>[0], e: Omit<ExpedienteCola, 'pruebas'>): boolean {
+  return anticipableSalvoPrecio(p, e) && conPrecioEfectivo(p);
+}
 /** 034: pruebas cubiertas por un paquete prepagado (consumo vigente): se muestran aparte, fuera de los totales por facturar. */
 export const pruebasCubiertas = (e: Pick<ExpedienteLocal, 'pruebas'>): PruebaLocal[] => e.pruebas.filter(p => !!p.cubiertaPor);
 export const pruebasEnCola = <T extends ExpedienteCola>(e: T): T['pruebas'] => e.pruebas.filter(p => pruebaEnCola(p, e));
@@ -350,10 +366,10 @@ export function centroPorServicio(tipoPrueba: string, centros: readonly CentroCo
 export interface LineaFactura { centroCostoId: string; subtotal: number; iva: number; total: number }
 export interface DetalleFactura { idExterno: string; componenteId: string; tipoPrueba: string; categoria: string; territorio: string; monto: number; centroCostoId: string; persona: string; /** 024: "Polígrafo — aprobó" */ resultado: string }
 /** 024: una prueba elegida para facturar, con los datos del expediente que necesita la factura. */
-export interface PruebaParaFactura extends Pick<PruebaLocal, 'id' | 'idExterno' | 'servicio' | 'estadoPrueba' | 'categoria' | 'territorio'> { /** 037: monto EFECTIVO sin IVA (precio especial o tarifa) */ monto: number; persona: string }
+export interface PruebaParaFactura extends Pick<PruebaLocal, 'id' | 'idExterno' | 'servicio' | 'estadoPrueba' | 'categoria' | 'territorio'> { /** 037: monto EFECTIVO sin IVA (precio especial o tarifa) */ monto: number; persona: string; /** 048: facturada por anticipado y todavía en curso: el renglón dice su estado real y «(anticipado)» */ enCurso?: boolean }
 
 /** Una prueba cualquiera (p. ej. reservada en un detalle) con la persona, lista para armar la factura. */
-export const pruebaParaFactura = (p: PruebaLocal, persona: string): PruebaParaFactura => ({ id: p.id, idExterno: p.idExterno, servicio: p.servicio, estadoPrueba: p.estadoPrueba, categoria: p.categoria, territorio: p.territorio, monto: round2(montoEfectivo(p) ?? 0), persona });
+export const pruebaParaFactura = (p: PruebaLocal, persona: string): PruebaParaFactura => ({ id: p.id, idExterno: p.idExterno, servicio: p.servicio, estadoPrueba: p.estadoPrueba, categoria: p.categoria, territorio: p.territorio, monto: round2(montoEfectivo(p) ?? 0), persona, enCurso: p.situacion === 'pendiente' });
 
 /** Pruebas facturables de una lista de expedientes, con la persona (lo que entra al detalle / a la factura). */
 export function pruebasParaFactura(expedientes: readonly ExpedienteLocal[], filtro?: (p: PruebaLocal) => boolean): PruebaParaFactura[] {
@@ -373,7 +389,7 @@ export function armarFactura(pruebas: readonly PruebaParaFactura[], centroDe: (t
   for (const p of pruebas) {
     const cc = centroDe(p.servicio);
     if (!cc) sinCentro.add(p.servicio);
-    detalle.push({ idExterno: p.idExterno, componenteId: p.id, tipoPrueba: p.servicio, categoria: p.categoria, territorio: p.territorio, monto: round2(Number(p.monto ?? 0)), centroCostoId: cc ?? '', persona: p.persona, resultado: resultadoLegible(p.servicio, p.estadoPrueba) });
+    detalle.push({ idExterno: p.idExterno, componenteId: p.id, tipoPrueba: p.servicio, categoria: p.categoria, territorio: p.territorio, monto: round2(Number(p.monto ?? 0)), centroCostoId: cc ?? '', persona: p.persona, resultado: p.enCurso ? resultadoAnticipado(p.servicio, p.estadoPrueba) : resultadoLegible(p.servicio, p.estadoPrueba) });
   }
   // 030 (regla FEL): por centro de costo, el total es la suma de los precios con IVA de sus pruebas, la base es
   // total / 1.12 y el IVA va por resta; el total de la factura es la suma de las líneas.

@@ -3,7 +3,7 @@ import { formatearFechaCorta } from '@/lib/utils/fechas';
 import type { DetalleCompleto } from '@/lib/db/detalle-facturacion';
 import { ImprimirBoton } from './imprimir-boton';
 import { huellaCorta } from '@/lib/detalle-link/publico';
-import { ETIQUETA_DECISION_DETALLE, observacionesPrecioEspecial } from '@/lib/facturacion-agenda/detalle';
+import { ETIQUETA_DECISION_DETALLE, MARCA_ANTICIPADO, NOTA_ANTICIPADAS, observacionesPrecioEspecial } from '@/lib/facturacion-agenda/detalle';
 
 /**
  * Documento imprimible (server component): encabezado del emisor y del cliente, correlativo, fecha,
@@ -119,7 +119,7 @@ export function DetalleImprimible({ datos, emisor }: { datos: DetalleCompleto; e
               <td className="corta" title={`${l.persona}${l.puesto ? ` · ${l.puesto}` : ''}`}>{l.persona}{l.puesto ? <span className="doc-mute"> · {l.puesto}</span> : null}</td>
               <td className="corta sol" data-solicitante={l.solicitante} title={l.solicitante || undefined}>{l.solicitante || '—'}</td>
               <td className="num">{l.fechaIngreso ? formatearFechaCorta(l.fechaIngreso) : '—'}</td>
-              <td>{l.resultado || l.servicio}</td>
+              <td data-anticipada={l.anticipada ? 'si' : undefined}>{l.resultado || l.servicio}{l.anticipada && <span data-anticipado style={{ marginLeft: 5, border: '1px solid #8a4a12', color: '#8a4a12', borderRadius: 3, padding: '0 4px', fontSize: 9, fontWeight: 600, whiteSpace: 'nowrap' }}>{MARCA_ANTICIPADO}</span>}</td>
               <td>{l.categoria}</td><td className="nowrap">{territorioCorto(l.territorio)}</td>
               {conCasillas && (() => { const r = digital ? respuestas.get(l.componenteId) : undefined; const si = digital && r?.decision === 'aprobado'; const no = digital && !!r && r.decision !== 'aprobado'; return <td className="check" data-casillas data-marcada={si ? 'si' : no ? 'no' : ''}><span className={'cb' + (si ? ' on' : '')} aria-hidden /><span className="cb-lbl">Sí</span><span className={'cb' + (no ? ' on' : '')} aria-hidden /><span className="cb-lbl">No</span></td>; })()}
               <td className="num" data-precio-iva={l.montoConIva}>{Q(l.montoConIva)}</td>
@@ -133,6 +133,7 @@ export function DetalleImprimible({ datos, emisor }: { datos: DetalleCompleto; e
           <tr><td colSpan={conCasillas ? 8 : 7} className="num doc-mute" style={{ borderBottom: 'none', paddingTop: 0 }} data-base={doc.subtotal} data-iva={doc.iva}>Base sin IVA {Q(doc.subtotal)} · IVA 12 % {Q(doc.iva)}</td><td style={{ borderBottom: 'none' }} />{conCasillas && <td style={{ borderBottom: 'none' }} />}</tr>
         </tfoot>
       </table>
+      {doc.anticipadas > 0 && <section style={{ marginTop: 12, fontSize: 10.5, color: '#333' }} data-nota-anticipadas={doc.anticipadas}>{NOTA_ANTICIPADAS}</section>}
       {doc.faltantes.length > 0 && (
         <section style={{ marginTop: 14, fontSize: 10.5 }} data-faltantes>
           <div style={{ fontWeight: 600, marginBottom: 4 }}>No incluidos en este detalle ({doc.faltantes.length})</div>

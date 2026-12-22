@@ -14,10 +14,12 @@ import { precioConIva } from '@/lib/tarifario/canon';
 import { ordenLineas } from '@/lib/facturacion-agenda/detalle';
 import { generarToken, hashIp, hashToken, linkConfigurado, refDeLinea, tokenValido } from '@/lib/detalle-link/token';
 import { clasificarUserAgent } from '@/lib/detalle-link/aperturas';
+import { estadoEnCursoLegible } from '@/lib/facturacion-agenda/situacion';
+import { NOTA_ANTICIPADAS } from '@/lib/facturacion-agenda/detalle';
 import { hashDocumento, type DocumentoFirmable } from '@/lib/detalle-link/documento';
 import { correoAviso, correoEnvio, textoCopiarLink } from '@/lib/detalle-link/correo';
 import { configCorreo, correosValidos, enviarCorreo } from '@/lib/correo/resend';
-import { esDecision, etiquetaResultadoPublico, mensajePublico, type AperturaPublica, type DetallePublico, type EnvioCliente, type LineaPublica } from '@/lib/detalle-link/publico';
+import { esDecision, etiquetaEnCursoPublico, etiquetaResultadoPublico, mensajePublico, type AperturaPublica, type DetallePublico, type EnvioCliente, type LineaPublica } from '@/lib/detalle-link/publico';
 import { getDetalle, getDetalleBasico, type DetalleCompleto, type LinkDetalle } from './detalle-facturacion';
 import type { DetalleFacturacion } from '@/lib/facturacion-agenda/detalle';
 import { montoEfectivo } from '@/lib/facturacion-agenda/tipos';
@@ -120,7 +122,7 @@ export async function dentroDelLimite(clave: string, limite: number, ventanaSeg 
 interface ContenidoRpc {
   correlativo: string; version: number; estado: string; nit: string; titulo: string | null; dirigido_a: string | null; notas: string | null; cliente: string;
   subtotal: number | string; iva: number | string; total: number | string; respondido_en: string | null; respondido_por_nombre: string | null; respondido_por_cargo: string | null; firma_png: string | null; documento_hash: string | null;
-  lineas: Array<{ componente_id: string; persona: string | null; puesto: string | null; solicitante: string | null; fecha_ingreso: string | null; servicio: string; estado_prueba: string | null; categoria: string | null; territorio: string | null; monto: number | string; /** 037: motivo del precio especial, solo si es de tipo cliente */ nota_precio?: string | null }>;
+  lineas: Array<{ componente_id: string; persona: string | null; puesto: string | null; solicitante: string | null; fecha_ingreso: string | null; servicio: string; estado_prueba: string | null; categoria: string | null; territorio: string | null; monto: number | string; /** 037: motivo del precio especial, solo si es de tipo cliente */ nota_precio?: string | null; /** 048 */ anticipada?: boolean | null; situacion?: string | null }>;
   respuestas: Array<{ componente_id: string; version: number; decision: string; nota: string | null; respuesta_golden: string | null }>;
 }
 interface AperturaRpc { estado: 'invalido' | 'nueva_version' | 'vigente' | 'respondido' | /** 044 */ 'reemplazado'; version?: number; expira_en?: string; huella?: string; contenido?: ContenidoRpc }
@@ -161,7 +163,8 @@ export async function abrirLinkPublico(token: string, meta?: MetaPeticion | null
     const p = previas.get(l.componente_id), r = actuales.get(l.componente_id);
     return {
       ref, persona: l.persona ?? '—', puesto: l.puesto ?? '', solicitante: l.solicitante ?? '', fechaIngreso: l.fecha_ingreso, servicio: l.servicio,
-      resultado: etiquetaResultadoPublico(l.servicio, l.estado_prueba), categoria: dim(l.categoria), territorio: dim(l.territorio), monto: n2(l.monto), notaPrecio: String(l.nota_precio ?? '').trim(),
+      // 048: anticipada y todavía en curso → su estado real («en proceso», «agendado»), no un resultado
+      resultado: l.anticipada && l.situacion === 'pendiente' ? etiquetaEnCursoPublico(l.servicio, estadoEnCursoLegible(l.estado_prueba)) : etiquetaResultadoPublico(l.servicio, l.estado_prueba), anticipada: l.anticipada === true, categoria: dim(l.categoria), territorio: dim(l.territorio), monto: n2(l.monto), notaPrecio: String(l.nota_precio ?? '').trim(),
       previa: p && esDecision(p.decision) ? { decision: p.decision, nota: p.nota ?? '', respuestaGolden: p.respuesta_golden ?? '' } : null,
       respuesta: a.estado === 'respondido' && r && esDecision(r.decision) ? { decision: r.decision, nota: r.nota ?? '' } : null,
     };
@@ -170,6 +173,7 @@ export async function abrirLinkPublico(token: string, meta?: MetaPeticion | null
   const detalle: DetallePublico = {
     estado: a.estado, correlativo: c.correlativo, version, titulo: c.titulo ?? '', dirigidoA: c.dirigido_a ?? '', cliente: c.cliente, emisor: empresaConfig().nombre, logoUrl: empresaConfig().logoUrl, notas: c.notas ?? '',
     lineas, subtotal: n2(c.subtotal), iva: n2(c.iva), total: n2(c.total), expiraEn: String(a.expira_en ?? ''), huella: a.huella,
+    notaAnticipadas: lineas.some(l => l.anticipada) ? NOTA_ANTICIPADAS : '',
     resultado: a.estado === 'respondido' ? { estado: c.estado === 'aprobada' ? 'aprobada' : 'con_observaciones', respondidoEn: c.respondido_en, nombre: c.respondido_por_nombre ?? '', cargo: c.respondido_por_cargo ?? '', observaciones } : null,
   };
   return { estado: a.estado, detalle, mapaRefs, huella: a.huella };

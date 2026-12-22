@@ -118,6 +118,10 @@ export interface PruebaLocal {
   diferidaHasta?: string | null;
   /** 034: cubierta por un paquete prepagado (consumo vigente): sale de la cola, no entra a un detalle ni a una factura; va a la Agenda con el número del anticipo. */
   cubiertaPor?: CubiertaPorPaquete | null;
+  /** 048: facturada POR ANTICIPADO: entró a un detalle sin resultado, a solicitud del cliente (null / ausente = no). Quién, cuándo y por qué. */
+  anticipadaEn?: string | null;
+  anticipadaPor?: string | null;
+  anticipadaMotivo?: string | null;
 }
 
 /** 034: el consumo vigente que cubre la prueba. */

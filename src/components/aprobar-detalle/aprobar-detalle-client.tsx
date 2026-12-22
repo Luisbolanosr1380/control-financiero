@@ -135,7 +135,7 @@ function Formulario({ detalle: d, token, onRespondido }: { detalle: DetallePubli
                   <div className="ad-monto">{Q(l.monto)} <span className="ad-mute">IVA incl.</span></div>
                 </div>
                 <div className="ad-linea-datos">
-                  <span>{l.resultado}</span>{l.categoria ? <span>· {l.categoria}</span> : null}{l.territorio ? <span>· {l.territorio}</span> : null}
+                  <span>{l.resultado}</span>{l.anticipada ? <span data-anticipado style={{ border: '1px solid #b5651d', color: '#8a4a12', borderRadius: 4, padding: '0 6px', fontSize: 11.5, fontWeight: 600 }}>Anticipado</span> : null}{l.categoria ? <span>· {l.categoria}</span> : null}{l.territorio ? <span>· {l.territorio}</span> : null}
                   {l.solicitante ? <span>· solicitó {l.solicitante}</span> : null}{l.fechaIngreso ? <span>· ingreso {fecha(l.fechaIngreso)}</span> : null}
                 </div>
                 {l.notaPrecio ? <div className="ad-nota-precio" data-nota-precio><span className="ad-mute">Observación:</span> {l.notaPrecio}</div> : null}
@@ -164,6 +164,7 @@ function Formulario({ detalle: d, token, onRespondido }: { detalle: DetallePubli
         <div className="ad-totales" data-totales>
           <div className="ad-total"><span>Total (IVA incluido)</span> {Q(d.total)}</div>
           <div className="ad-mute" style={{ fontSize: 13 }}>Base sin IVA {Q(d.subtotal)} · IVA 12 % {Q(d.iva)}</div>
+          {d.notaAnticipadas ? <div className="ad-mute" data-nota-anticipadas style={{ fontSize: 12.5, marginTop: 10, textAlign: 'left', justifySelf: 'stretch' }}>{d.notaAnticipadas}</div> : null}
         </div>
       </section>
 
@@ -226,13 +227,13 @@ function SoloLectura({ detalle: d, recien }: { detalle: DetallePublico; recien?:
           {d.lineas.map((l, i) => (
             <li key={l.ref} className={'ad-linea' + (l.respuesta && l.respuesta.decision !== 'aprobado' ? ' ad-linea-obs' : '')} data-linea={l.ref} data-decision={l.respuesta?.decision ?? ''}>
               <div className="ad-linea-cab"><div className="ad-persona"><span className="ad-num">{i + 1}.</span> <strong>{l.persona}</strong>{l.puesto ? <span className="ad-mute"> · {l.puesto}</span> : null}</div><div className="ad-monto">{Q(l.monto)} <span className="ad-mute">IVA incl.</span></div></div>
-              <div className="ad-linea-datos"><span>{l.resultado}</span>{l.categoria ? <span>· {l.categoria}</span> : null}{l.territorio ? <span>· {l.territorio}</span> : null}</div>
+              <div className="ad-linea-datos"><span>{l.resultado}</span>{l.anticipada ? <span data-anticipado style={{ border: '1px solid #b5651d', color: '#8a4a12', borderRadius: 4, padding: '0 6px', fontSize: 11.5, fontWeight: 600 }}>Anticipado</span> : null}{l.categoria ? <span>· {l.categoria}</span> : null}{l.territorio ? <span>· {l.territorio}</span> : null}</div>
               {l.notaPrecio ? <div className="ad-nota-precio" data-nota-precio><span className="ad-mute">Observación:</span> {l.notaPrecio}</div> : null}
               <div className="ad-respuesta"><strong>{l.respuesta ? ETIQUETA_DECISION[l.respuesta.decision] : '—'}</strong>{l.respuesta?.nota ? <>: <em>{l.respuesta.nota}</em></> : null}</div>
             </li>
           ))}
         </ol>
-        <div className="ad-totales" data-totales><div className="ad-total"><span>Total (IVA incluido)</span> {Q(d.total)}</div><div className="ad-mute" style={{ fontSize: 13 }}>Base sin IVA {Q(d.subtotal)} · IVA 12 % {Q(d.iva)}</div></div>
+        <div className="ad-totales" data-totales><div className="ad-total"><span>Total (IVA incluido)</span> {Q(d.total)}</div><div className="ad-mute" style={{ fontSize: 13 }}>Base sin IVA {Q(d.subtotal)} · IVA 12 % {Q(d.iva)}</div>{d.notaAnticipadas ? <div className="ad-mute" data-nota-anticipadas style={{ fontSize: 12.5, marginTop: 10, textAlign: 'left', justifySelf: 'stretch' }}>{d.notaAnticipadas}</div> : null}</div>
         {aprobada && <div className="ad-mute" style={{ fontSize: 12, marginTop: 8 }}>Aprobado digitalmente{r?.nombre ? ` por ${r.nombre}` : ''}{r?.respondidoEn ? ` el ${fechaHora(r.respondidoEn)}` : ''} · huella {huella(d.huella)}</div>}
       </section>
     </>

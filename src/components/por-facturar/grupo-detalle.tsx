@@ -11,6 +11,7 @@
  * Confirmaciones en línea / modal propio: sin diálogos del navegador.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
@@ -20,12 +21,12 @@ import { BADGE_ESTADO, ETIQUETA_ESTADO, esCompartido, estadoEfectivo, etiquetaCo
 import { NOMBRE_SERVICIO } from '@/lib/facturacion-agenda/situacion';
 import { Q } from '@/lib/utils';
 import { crearDetalleAction, mapearClienteAction, marcarNoFacturaAction, quitarNoFacturaAction } from '@/app/(app)/por-facturar/actions';
-import { armarFactura, centroPorServicio, conPrecioEfectivo, enCola, esMitadDeCompleto, facturable, montoFacturable, montoFacturableConIva, pruebaEnCola, pruebasEnCola, pruebasFacturables, pruebasParaFactura, pruebasPendientes } from '@/lib/facturacion-agenda/mapeo';
+import { armarFactura, centroPorServicio, conPrecioEfectivo, enCola, esAnticipada, esMitadDeCompleto, facturable, montoFacturable, montoFacturableConIva, anticipableSalvoPrecio, pruebaAnticipable, pruebaEnCola, pruebaParaFactura, pruebasEnCola, pruebasFacturables, pruebasParaFactura, pruebasPendientes } from '@/lib/facturacion-agenda/mapeo';
 import { ETIQUETA_SITUACION, ICONO_SITUACION, resultadoLegible } from '@/lib/facturacion-agenda/situacion';
 import { filtrarExpedientes, mesesDisponibles, mesesResultadoDisponibles, pruebasTerminadasEn, type FiltroCobro } from '@/lib/facturacion-agenda/resumen';
 import { diaGuatemala, ETIQUETA_FUENTE_FECHA } from '@/lib/facturacion-agenda/fecha-resultado';
 import { etiquetaMes } from '@/lib/facturacion-agenda/produccion';
-import { diferidaVigente } from '@/lib/facturacion-agenda/detalle';
+import { diferidaVigente, MARCA_ANTICIPADO, MOTIVO_ANTICIPO_SUGERIDO, NOTA_ANTICIPADAS, textoConfirmarAnticipo } from '@/lib/facturacion-agenda/detalle';
 import { SIN_SOLICITANTE, etiquetaCategoria, etiquetaServicio, etiquetaSolicitante, etiquetaTerritorio, expedienteCumple, filtrosDesdeParams, hayFiltrosPrueba, opcionesFiltros, paramsDeFiltros, pruebasQueCumplen, tituloPropuesto, type FiltrosPrueba } from '@/lib/facturacion-agenda/filtros-detalle';
 import { ETIQUETA_CASO, estimacionEnProceso, marcaEstimado, motivoSinTarifa, pruebasEnProceso, resumirEnProceso, totalEnProceso, EN_PROCESO_CONFIG } from '@/lib/facturacion-agenda/en-proceso';
 import { ETIQUETA_ESTADO_TARIFA, ETIQUETA_WRITEBACK, montoEfectivo, tienePrecioEspecial, type ExpedienteLocal, type PruebaLocal, type WritebackEstado } from '@/lib/facturacion-agenda/tipos';
@@ -66,6 +67,10 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
   const [soloListos, setSoloListos] = useState(!!inicial.soloListos);
   const [fp, setFp] = useState<FiltrosPrueba>({ servicio: inicial.servicio, categoria: inicial.categoria, territorio: inicial.territorio, solicitante: inicial.solicitante });
   const [sel, setSel] = useState<Set<string>>(new Set());
+  // 048: pruebas EN PROCESO marcadas «Facturar por anticipado» (casilla aparte) y la confirmación con el motivo
+  const [ant, setAnt] = useState<Set<string>>(new Set());
+  const [confirmandoAnticipo, setConfirmandoAnticipo] = useState(false);
+  const [motivoAnticipo, setMotivoAnticipo] = useState(MOTIVO_ANTICIPO_SUGERIDO);
   const [creando, setCreando] = useState(false);
   const [generando, setGenerando] = useState(generarInicial && !!datos.nit);
   const [titulo, setTitulo] = useState('');
@@ -113,23 +118,29 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
   const [verEnProceso, setVerEnProceso] = useState(false);
   const facturados = exps.filter(e => e.facturaId || e.pruebas.some(p => p.facturaId)).length;
   const parciales = exps.filter(e => e.writebackEstado === 'parcial').length;
-  const seleccion = useMemo(() => pruebasParaFactura(exps, p => sel.has(p.id)), [exps, sel]);
+  // 048: las anticipadas elegidas que SIGUEN siendo anticipables (si mientras tanto terminó o cambió, sale sola de la selección)
+  const anticipadas = useMemo(() => exps.flatMap(e => e.pruebas.filter(p => ant.has(p.id) && pruebaAnticipable(p, e)).map(p => pruebaParaFactura(p, e.persona))), [exps, ant]);
+  const seleccion = useMemo(() => [...pruebasParaFactura(exps, p => sel.has(p.id)), ...anticipadas], [exps, sel, anticipadas]);
   const preview = useMemo(() => armarFactura(seleccion, t => centroPorServicio(t, datos.centros)), [seleccion, datos.centros]);
   const facturablesVisibles = filas.flatMap(e => pruebasVisibles(e).filter(p => pruebaEnCola(p, e) && conPrecioEfectivo(p)));
   const todosSel = facturablesVisibles.length > 0 && facturablesVisibles.every(p => sel.has(p.id));
 
-  const generarDetalle = async () => {
+  const generarDetalle = async (confirmado = false) => {
     if (!seleccion.length) return;
+    // 048: con alguna anticipada, primero la confirmación con el motivo (obligatorio)
+    if (anticipadas.length && !confirmado) { setConfirmandoAnticipo(true); return; }
+    if (anticipadas.length && motivoAnticipo.trim().length < 3) { toast.error('Escribí el motivo: por qué se factura por anticipado.'); return; }
     setCreando(true);
     try {
-      const r = await crearDetalleAction({ componenteIds: seleccion.map(p => p.id), titulo: titulo.trim() || undefined, dirigidoA: dirigidoA.trim() || undefined });
+      const r = await crearDetalleAction({ componenteIds: seleccion.map(p => p.id), titulo: titulo.trim() || undefined, dirigidoA: dirigidoA.trim() || undefined, ...(anticipadas.length ? { anticipadas: anticipadas.map(p => p.id), motivoAnticipo: motivoAnticipo.trim() } : {}) });
       if (!r.ok) { toast.error(r.error); return; }
       toast.success(`Detalle ${r.detalle.correlativo} generado en borrador · ${r.detalle.pruebas || r.detalle.expedientes} prueba(s) de ${r.detalle.expedientes} candidato(s) · ${Q(r.detalle.total)} con IVA${r.detalle.titulo ? ` · "${r.detalle.titulo}"` : ''}`);
-      setSel(new Set()); setTituloEditado(false); setDirigidoA('');
+      setSel(new Set()); setAnt(new Set()); setConfirmandoAnticipo(false); setTituloEditado(false); setDirigidoA('');
       router.push(`/por-facturar/detalle/${r.detalle.id}`);
     } finally { setCreando(false); }
   };
   const toggle = (id: string) => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleAnticipar = (id: string) => setAnt(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleTodos = () => setSel(s => { const n = new Set(s); if (todosSel) facturablesVisibles.forEach(p => n.delete(p.id)); else facturablesVisibles.forEach(p => n.add(p.id)); return n; });
 
   return (
@@ -234,7 +245,7 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
       )}
 
       {/* FIX OVERFLOW: la tabla desplaza dentro de la tarjeta (no la página); selección + persona fijas a la izquierda, factura a la derecha. */}
-      <div className="card" style={{ marginBottom: sel.size ? 70 : 0 }}>
+      <div className="card" style={{ marginBottom: seleccion.length ? 70 : 0 }}>
         <div className="table-scroll" data-tabla-expedientes>
           <table className="table" style={{ '--col-persona-left': puedeSeleccionar ? '56px' : '0px' } as React.CSSProperties}>
             <thead><tr>
@@ -251,27 +262,31 @@ export function GrupoDetalleView({ datos, writeback, configurada, montoModo, gen
                 const quienPaga = formaA ? <QuienPagaCelda idExterno={e.idExterno} nombre={e.persona} pagador={datos.pagadores?.[e.idExterno]} sugerido={sugId ? clientePorId.get(sugId) : undefined} bloqueado={!!e.facturaId || e.eliminado || e.estadoTarifa.startsWith('excluido') || e.pruebas.some(x => !!x.facturaId || !!x.detalleId)} puede={puedeFacturar} onElegir={() => setEligiendo(e)} /> : undefined;
                 const via = formaA ? undefined : datos.via?.[e.empresaIdExterno];
                 if (!pruebas.length) return [<FilaExpediente key={e.idExterno} e={e} p={null} primera puede={puedeSeleccionar} sel={false} onToggle={() => undefined} quienPaga={quienPaga} conQuienPaga={formaA} via={via} />];
-                return pruebas.map((p, i) => <FilaExpediente key={p.id} e={e} p={p} primera={i === 0} puede={puedeSeleccionar} sel={sel.has(p.id)} onToggle={() => toggle(p.id)} onPrecio={formaA ? undefined : () => setAjustando({ e, p })} onNoAplica={puedeFacturar ? () => setNoAplicando({ e, p }) : undefined} onRefrescar={() => router.refresh()} quienPaga={i === 0 ? quienPaga : undefined} conQuienPaga={formaA} via={via} />);
+                return pruebas.map((p, i) => <FilaExpediente key={p.id} e={e} p={p} primera={i === 0} puede={puedeSeleccionar} sel={sel.has(p.id)} onToggle={() => toggle(p.id)} onPrecio={formaA ? undefined : () => setAjustando({ e, p })} onNoAplica={puedeFacturar ? () => setNoAplicando({ e, p }) : undefined} onRefrescar={() => router.refresh()} quienPaga={i === 0 ? quienPaga : undefined} conQuienPaga={formaA} via={via} anticipar={ant.has(p.id)} onAnticipar={() => toggleAnticipar(p.id)} />);
               })}
             </tbody>
           </table>
         </div>
       </div>
 
-      {sel.size > 0 && puedeFacturar && (
+      {seleccion.length > 0 && puedeFacturar && (
         <div role="region" aria-label="Selección para el detalle" style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 50, background: 'var(--paper)', borderTop: '1px solid var(--line-2)', boxShadow: '0 -8px 24px rgba(0,0,0,0.08)' }}>
           <div style={{ maxWidth: 1400, margin: '0 auto', padding: '10px 24px', display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
-            <div><strong>{seleccion.length}</strong> prueba{seleccion.length === 1 ? '' : 's'} seleccionada{seleccion.length === 1 ? '' : 's'} <span className="cell-mute">({new Set(seleccion.map(p => p.idExterno)).size} candidato{new Set(seleccion.map(p => p.idExterno)).size === 1 ? '' : 's'})</span></div>
+            <div><strong>{seleccion.length}</strong> prueba{seleccion.length === 1 ? '' : 's'} seleccionada{seleccion.length === 1 ? '' : 's'} <span className="cell-mute">({new Set(seleccion.map(p => p.idExterno)).size} candidato{new Set(seleccion.map(p => p.idExterno)).size === 1 ? '' : 's'})</span>{anticipadas.length > 0 && <span className="badge badge-warn" style={{ fontSize: 10.5, marginLeft: 6 }} data-seleccion-anticipadas={anticipadas.length} title={NOTA_ANTICIPADAS}>{anticipadas.length} por anticipado</span>}</div>
             <div className="num">Subtotal <strong>{Q(preview.subtotal)}</strong> · IVA {Q(preview.iva)} · Total <strong>{Q(preview.total)}</strong></div>
             {/* 028: título del corte (propuesto desde los filtros, editable) y a quién va dirigido; los dos opcionales */}
             <input className="input" placeholder="Título del corte (opcional): Polígrafos rutina · Solicitante … · Oct 2026" value={titulo} onChange={e => { setTitulo(e.target.value); setTituloEditado(true); }} aria-label="Título del corte" style={{ minWidth: 300, flex: 1 }} maxLength={200} disabled={creando} data-campo="titulo" />
             <input className="input" placeholder="Dirigido a (opcional): nombre en el cliente" value={dirigidoA} onChange={e => setDirigidoA(e.target.value)} aria-label="Dirigido a" style={{ minWidth: 220 }} maxLength={120} disabled={creando} data-campo="dirigido-a" />
-            <button className="btn btn-ghost" onClick={() => setSel(new Set())}>Limpiar</button>
+            <button className="btn btn-ghost" onClick={() => { setSel(new Set()); setAnt(new Set()); }}>Limpiar</button>
             <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={() => void generarDetalle()} disabled={seleccion.length === 0 || creando} data-accion="generar-detalle"><I.Receipt size={13} /> {creando ? 'Generando…' : 'Generar detalle'}</button>
           </div>
         </div>
       )}
 
+      {confirmandoAnticipo && anticipadas.length > 0 && (
+        <ConfirmarAnticipoDialogo n={anticipadas.length} total={seleccion.length} montoTotal={preview.total} motivo={motivoAnticipo} onMotivo={setMotivoAnticipo} busy={creando}
+          onClose={() => setConfirmandoAnticipo(false)} onConfirmar={() => void generarDetalle(true)} />
+      )}
       {eligiendo && (
         <QuienPagaDialogo
           idExterno={eligiendo.idExterno} nombre={eligiendo.persona} intermediario={datos.intermediario?.nombre ?? ''} clientes={datos.clientes}
@@ -320,14 +335,18 @@ function ServicioCell({ e }: { e: ExpedienteLocal }) {
   );
 }
 
-function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoAplica, onRefrescar, quienPaga, conQuienPaga = false, via }: { e: ExpedienteLocal; p: PruebaLocal | null; primera: boolean; puede: boolean; sel: boolean; onToggle: () => void; /** 037: abre el modal «Precio especial» de la prueba */ onPrecio?: () => void; /** 045: abre el modal «No aplica» (undefined = sin permiso) */ onNoAplica?: () => void; /** 045: tras «Deshacer» */ onRefrescar?: () => void; /** 040: celda «Quién paga» (solo en una empresa de forma A) */ quienPaga?: React.ReactNode; conQuienPaga?: boolean; /** 040: intermediario que trajo el expediente */ via?: string }) {
+function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoAplica, onRefrescar, quienPaga, conQuienPaga = false, via, anticipar = false, onAnticipar }: { e: ExpedienteLocal; p: PruebaLocal | null; primera: boolean; puede: boolean; sel: boolean; onToggle: () => void; /** 037: abre el modal «Precio especial» de la prueba */ onPrecio?: () => void; /** 045: abre el modal «No aplica» (undefined = sin permiso) */ onNoAplica?: () => void; /** 045: tras «Deshacer» */ onRefrescar?: () => void; /** 040: celda «Quién paga» (solo en una empresa de forma A) */ quienPaga?: React.ReactNode; conQuienPaga?: boolean; /** 040: intermediario que trajo el expediente */ via?: string; /** 048: casilla «Facturar por anticipado» de una prueba en proceso */ anticipar?: boolean; onAnticipar?: () => void }) {
   const esFacturable = p ? pruebaEnCola(p, e) && conPrecioEfectivo(p) : facturable(e);
+  // 048: una prueba EN PROCESO con precio se puede facturar por anticipado (casilla aparte); sin precio, no.
+  const anticipable = !!p && pruebaAnticipable(p, e);
+  const enProcesoSinPrecio = !!p && !anticipable && anticipableSalvoPrecio(p, e);
+  const anticipada = !!p && esAnticipada(p);
   const cubierta = p?.cubiertaPor ?? null;   // 034: cubierta por un paquete prepagado: sin checkbox, en gris, fuera de los totales
   const estadoCobro = [e.statusCobroExterno, e.estatusPagoExterno].filter(Boolean).join(' · ') || 'sin estado';
   const cobrada = !!p?.facturaId;
   const enColaP = !!p && pruebaEnCola(p, e);
   const icono = cobrada ? '✅' : cubierta ? '📦' : p ? (enColaP ? '🟡' : ICONO_SITUACION[p.situacion]) : '';
-  const etiqueta = cobrada ? `cobrada · factura ${p!.noFactura ?? ''}` : cubierta ? `cubierta por ${cubierta.correlativo}` : p ? (p.situacion === 'cobra' ? (enColaP ? 'por cobrar' : 'con resultado · fuera de la cola') : ETIQUETA_SITUACION[p.situacion].toLowerCase()) : '';
+  const etiqueta = cobrada ? `cobrada${anticipada ? ' por anticipado' : ''} · factura ${p!.noFactura ?? ''}` : cubierta ? `cubierta por ${cubierta.correlativo}` : p ? (p.situacion === 'cobra' ? (enColaP ? 'por cobrar' : 'con resultado · fuera de la cola') : ETIQUETA_SITUACION[p.situacion].toLowerCase()) : '';
   const atenuada = p ? (!enColaP && !cobrada) : (!enCola(e) && !e.facturaId);
   // 045: «No aplica» = decisión comercial de no cobrar (regla del tarifario si trae tarifarioId; si no, marca de esta prueba).
   const noAplica = !!p && p.estadoTarifa === 'no_aplica';
@@ -353,6 +372,9 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoApl
         {p ? <>
           <div data-servicio={p.servicio}>{icono} {p.servicio === 'FEE VISITA SOCIO CANCELADO' ? resultadoLegible(p.servicio, p.estadoPrueba) : p.servicio}</div>
           <div className="cell-mute" style={{ fontSize: 11 }} title={p.motivo}>{noAplica ? 'no se cobra · no aplica tarifa' : <>{etiqueta}{p.estadoPrueba ? ` · ${p.estadoPrueba}` : ''}</>}</div>
+          {anticipada && <span className="badge badge-warn" style={{ fontSize: 10 }} data-anticipada={p.id} title={`Facturada por anticipado${p.anticipadaMotivo ? `: ${p.anticipadaMotivo}` : ''}${p.anticipadaPor ? ` · ${p.anticipadaPor}` : ''}. No se vuelve a facturar cuando termine.`}>{MARCA_ANTICIPADO}</span>}
+          {puede && onAnticipar && anticipable && <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center', fontSize: 11.5, cursor: 'pointer', marginTop: 2 }} title="El cliente pidió que se le facture hoy aunque la prueba no haya terminado. Se factura ahora y no se vuelve a facturar cuando termine."><input type="checkbox" checked={anticipar} onChange={onAnticipar} data-anticipar={p.id} aria-label={`Facturar por anticipado ${e.persona || e.idExterno} · ${p.servicio}`} /> Facturar por anticipado</label>}
+          {puede && onAnticipar && enProcesoSinPrecio && <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center', fontSize: 11.5, color: 'var(--ink-4)', marginTop: 2 }} title="Una prueba sin precio no se puede anticipar: primero resolvé su tarifa (y, si el precio acordado es otro, «Precio especial»)."><input type="checkbox" disabled data-anticipar-sin-precio={p.id} aria-label="Sin precio: no se puede anticipar" /> Facturar por anticipado · falta el precio</label>}
           {cubierta && <Link href={`/tarifario/paquetes/${cubierta.paqueteId}`} className="badge badge-mute" style={{ fontSize: 10, textDecoration: 'none' }} data-etiqueta-cubierta={cubierta.correlativo} title={`Pagada por adelantado con el paquete ${cubierta.correlativo}${cubierta.noFactura ? ` (factura ${cubierta.noFactura})` : ''}: no se vuelve a facturar`}>Cubierta por {cubierta.correlativo}</Link>}
           {p.diferidaHasta && diferidaVigente(p.diferidaHasta, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })) && <span className="badge badge-warn" style={{ fontSize: 10 }} data-diferida={p.diferidaHasta} title="El cliente pidió cobrarla el próximo mes (quedó fuera de un detalle); sigue en la cola">Diferida a {etiquetaMes(p.diferidaHasta.slice(0, 7))}</span>}
           {primera && esMitadDeCompleto(e) && <div className="cell-mute" style={{ fontSize: 11 }} title="La Agenda parte un completo en dos expedientes: esta fila cobra solo su prueba; la otra mitad es su propia fila.">COMPLETO · mitad</div>}
@@ -371,7 +393,7 @@ function FilaExpediente({ e, p, primera, puede, sel, onToggle, onPrecio, onNoApl
       <td className="num col-precio">
         {p
           ? (p.estadoTarifa === 'resuelta' && p.montoCalculado !== null
-              ? <span className="cell-strong" title={p.detalleTarifa || undefined}>{tienePrecioEspecial(p) ? <PrecioEspecialMonto tarifa={p.montoCalculado} nuevo={montoEfectivo(p) ?? 0} motivo={p.ajusteMotivo ?? ''} cliente={!!p.ajusteMotivoCliente} /> : Q(p.montoCalculado)}{puede && onPrecio && p.situacion === 'cobra' && !p.facturaId && !p.cubiertaPor && !p.detalleId && p.montoCalculado > 0 && <PrecioEspecialBoton onClick={onPrecio} tiene={tienePrecioEspecial(p)} />}{p.aprobada === false && <span className="badge badge-warn" style={{ fontSize: 9, marginLeft: 4 }} title="La tarifa no está aprobada en el tarifario">no aprobada</span>}{p.aprobada === false && puedeNoAplica && <NoAplicaBoton onClick={onNoAplica!} />}</span>
+              ? <span className="cell-strong" title={p.detalleTarifa || undefined}>{tienePrecioEspecial(p) ? <PrecioEspecialMonto tarifa={p.montoCalculado} nuevo={montoEfectivo(p) ?? 0} motivo={p.ajusteMotivo ?? ''} cliente={!!p.ajusteMotivoCliente} /> : Q(p.montoCalculado)}{puede && onPrecio && (p.situacion === 'cobra' || anticipable) && !p.facturaId && !p.cubiertaPor && !p.detalleId && p.montoCalculado > 0 && <PrecioEspecialBoton onClick={onPrecio} tiene={tienePrecioEspecial(p)} />}{p.aprobada === false && <span className="badge badge-warn" style={{ fontSize: 9, marginLeft: 4 }} title="La tarifa no está aprobada en el tarifario">no aprobada</span>}{p.aprobada === false && puedeNoAplica && <NoAplicaBoton onClick={onNoAplica!} />}</span>
               : p.situacion === 'cobra'
                 ? (() => { const m = p.estadoTarifa === 'sin_tarifa' ? motivoSinTarifa(p) : null; return <><span className={'badge ' + (p.estadoTarifa === 'cliente_sin_mapear' ? 'badge-wine' : p.estadoTarifa.startsWith('excluido') ? 'badge-mute' : 'badge-warn')} style={{ fontSize: 10 }} data-motivo={m?.clave} title={p.detalleTarifa || undefined}>{conQuienPaga && p.estadoTarifa === 'cliente_sin_mapear' ? 'Falta quién paga' : m ? m.etiqueta : ETIQUETA_ESTADO_TARIFA[p.estadoTarifa]}</span>{puedeNoAplica && <NoAplicaBoton onClick={onNoAplica!} />}</>; })()
                 : noAplica ? <NoAplicaPill componenteId={p.id} motivo={p.motivo} porTarifario={!!p.tarifarioId} puede={!!onNoAplica && !p.facturaId && !p.detalleId} onHecho={() => onRefrescar?.()} />
@@ -502,5 +524,38 @@ function MapearCliente({ datos }: { datos: GrupoDetalle }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** 048: confirmación al armar un detalle con pruebas que todavía no terminan: el texto claro y el motivo, obligatorio. */
+function ConfirmarAnticipoDialogo({ n, total, montoTotal, motivo, onMotivo, busy, onClose, onConfirmar }: { n: number; total: number; montoTotal: number; motivo: string; onMotivo: (v: string) => void; busy: boolean; onClose: () => void; onConfirmar: () => void }) {
+  const [montado, setMontado] = useState(false);
+  useEffect(() => { setMontado(true); }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, busy]);
+  const motivoOk = motivo.trim().length >= 3;
+  if (!montado) return null;
+  return createPortal(
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Facturar por anticipado" onClick={busy ? undefined : onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+      <div className="card" style={{ maxWidth: 500, width: '100%', maxHeight: '92vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()} data-dialogo-anticipo={n}>
+        <div className="card-head"><div className="card-title">Facturar por anticipado</div><div className="card-actions"><span className="cell-mute" style={{ fontSize: 11 }}>{total} prueba{total === 1 ? '' : 's'} en el detalle · {Q(montoTotal)} con IVA</span></div></div>
+        <div className="card-pad" style={{ display: 'grid', gap: 12, fontSize: 13 }}>
+          <div data-texto-anticipo><strong>{textoConfirmarAnticipo(n)}</strong></div>
+          <div className="cell-mute" style={{ fontSize: 12 }}>En el detalle que ve el cliente salen con su estado real y la marca «{MARCA_ANTICIPADO}». Si después alguna no termina, vas a verla en «Anticipadas sin resultado».</div>
+          <label style={{ display: 'grid', gap: 4 }}>Motivo (obligatorio)
+            <input className="input" value={motivo} onChange={e => onMotivo(e.target.value)} maxLength={300} placeholder="Por qué se factura antes de terminar" aria-label="Motivo del anticipo" autoFocus disabled={busy} data-campo="motivo-anticipo"
+              onKeyDown={e => { if (e.key === 'Enter' && motivoOk) { e.preventDefault(); onConfirmar(); } }} />
+          </label>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancelar</button>
+            <button type="button" className="btn btn-primary" onClick={onConfirmar} disabled={busy || !motivoOk} data-accion="confirmar-anticipo"><I.Receipt size={13} /> {busy ? 'Generando…' : 'Generar detalle con anticipadas'}</button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

@@ -67,7 +67,11 @@ export type DetalleResult = { ok: true; detalle: DetalleFacturacion } | { ok: fa
 
 const errorLegible = (m: string): string => {
   if (/EXPEDIENTE_RESERVADO/.test(m)) return 'Alguno de los expedientes ya está en otro detalle de facturación.';
-  if (/EXPEDIENTE_NO_FACTURABLE/.test(m)) return 'Solo entran pruebas con resultado cobrable, precio resuelto y en cola (pendientes, sin tarifa, sin mapear o ya facturadas no).';
+  // 048: facturación anticipada
+  if (/ANTICIPO_SIN_MOTIVO/.test(m)) return 'Escribí el motivo: por qué se factura por anticipado.';
+  if (/ANTICIPADA_FUERA/.test(m)) return 'Una prueba marcada por anticipado no está entre las del detalle: recargá la pantalla.';
+  if (/p_anticipadas|p_motivo_anticipo|anticipada_/.test(m) && /does not exist|Could not find|schema cache/i.test(m)) return 'Falta aplicar la migración 048_facturacion_anticipada en esta base.';
+  if (/EXPEDIENTE_NO_FACTURABLE/.test(m)) return 'Solo entran pruebas con resultado cobrable (o marcadas por anticipado), precio resuelto y en cola (sin tarifa, sin mapear, canceladas o ya facturadas no).';
   if (/DETALLE_VARIOS_CLIENTES/.test(m)) return 'Un detalle es de UN cliente: los expedientes elegidos son de clientes distintos.';
   if (/DETALLE_SIN_EXPEDIENTES/.test(m)) return 'Elegí al menos un expediente.';
   if (/EXPEDIENTE_DESCONOCIDO/.test(m)) return 'Algún expediente ya no está en la cola: recargá la pantalla.';
@@ -95,7 +99,7 @@ const errorLegible = (m: string): string => {
  * Crea el detalle en borrador y reserva sus PRUEBAS (024, RPC detalle_facturacion_crear_pruebas: todo o nada).
  * `componenteIds` = las pruebas elegidas; `idsExternos` (compatibilidad) = TODAS las pruebas facturables hoy de esos expedientes.
  */
-export async function crearDetalle(input: { idsExternos?: string[]; componenteIds?: string[]; notas?: string; /** 028 */ titulo?: string; dirigidoA?: string }, actor: string): Promise<DetalleResult> {
+export async function crearDetalle(input: { idsExternos?: string[]; componenteIds?: string[]; notas?: string; /** 028 */ titulo?: string; dirigidoA?: string; /** 048: pruebas EN PROCESO que entran por anticipado (subconjunto de componenteIds) y el motivo, obligatorio si hay alguna */ anticipadas?: string[]; motivoAnticipo?: string }, actor: string): Promise<DetalleResult> {
   let ids = [...new Set((input.componenteIds ?? []).map(s => String(s).trim()).filter(Boolean))];
   if (!ids.length && input.idsExternos?.length) {
     const exps = await listarExpedientesLocal({ idsExternos: [...new Set(input.idsExternos.map(s => String(s).trim()).filter(Boolean))] });
@@ -106,7 +110,12 @@ export async function crearDetalle(input: { idsExternos?: string[]; componenteId
   if (!ids.length) return { ok: false, error: 'Elegí al menos una prueba.' };
   if (ids.length > 200) return { ok: false, error: 'Un detalle cubre hasta 200 pruebas (límite de la factura en la Agenda).' };
   try {
-    const r = await rpc<Row>('detalle_facturacion_crear_pruebas', { p_actor: actor, p_componente_ids: ids, p_notas: (input.notas ?? '').trim().slice(0, 500) || null });
+    // 048: sin anticipadas la llamada es la de siempre (3 parámetros): funciona igual en una base sin la migración.
+    const anticipadas = [...new Set((input.anticipadas ?? []).map(s => String(s).trim()).filter(Boolean))];
+    if (anticipadas.some(a => !ids.includes(a))) return { ok: false, error: 'Una prueba marcada por anticipado no está entre las del detalle.' };
+    const motivoAnticipo = String(input.motivoAnticipo ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (anticipadas.length && motivoAnticipo.length < 3) return { ok: false, error: 'Escribí el motivo: por qué se factura por anticipado.' };
+    const r = await rpc<Row>('detalle_facturacion_crear_pruebas', { p_actor: actor, p_componente_ids: ids, p_notas: (input.notas ?? '').trim().slice(0, 500) || null, ...(anticipadas.length ? { p_anticipadas: anticipadas, p_motivo_anticipo: motivoAnticipo } : {}) });
     // 028: título del corte y "dirigido a" (la RPC no cambia; sin la migración el detalle igual queda creado).
     const enc = encabezadoLimpio(input);
     if (enc.titulo || enc.dirigido_a) {
