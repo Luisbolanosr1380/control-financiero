@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { I } from '@/components/common/icons';
 import { usePuede } from '@/components/auth/permisos';
+import { textoAvisoAnticipadas, type ResumenAnticipadasSinResultado } from '@/lib/facturacion-agenda/anticipadas';
 import { Q } from '@/lib/utils';
 import { formatearFechaConHora } from '@/lib/utils/fechas';
 import { reresolverPreciosAction, sincronizarAgendaAction } from '@/app/(app)/por-facturar/actions';
@@ -31,11 +32,11 @@ import { textoVia, viaPorNit, type ResumenIntermediario } from '@/lib/facturacio
 import { totalEnProceso } from '@/lib/facturacion-agenda/en-proceso';
 import { COLOR_TRAMO, DIAS_ATRASO, ETIQUETA_TRAMO, csvAtrasados, esAtrasado, kpiAtrasados, ordenarPorAtraso, resumirAntiguedad, textoCelda, textoHace, totalCelda, tramoDe, type CeldaAntiguedad, type TramoAntiguedad } from '@/lib/facturacion-agenda/antiguedad';
 
-interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[]; /** «En proceso (al terminar)»: total y clientes que solo tienen trabajo en proceso */ enProceso?: VistaPorFacturar['enProceso']; /** 046: antigüedad de lo listo (ausente = falta la migración 046) */ antiguedad?: VistaPorFacturar['antiguedad']; /** `?pestana=sin_mapear&q=…`: abrir en esa pestaña con la búsqueda puesta (enlace desde «Atrasados por mes») */ pestanaInicial?: Pestana; qSinMapear?: string }
+interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[]; /** «En proceso (al terminar)»: total y clientes que solo tienen trabajo en proceso */ enProceso?: VistaPorFacturar['enProceso']; /** 046: antigüedad de lo listo (ausente = falta la migración 046) */ antiguedad?: VistaPorFacturar['antiguedad']; /** `?pestana=sin_mapear&q=…`: abrir en esa pestaña con la búsqueda puesta (enlace desde «Atrasados por mes») */ pestanaInicial?: Pestana; /** 048: pruebas facturadas por anticipado que quedaron sin cobro en la Agenda */ anticipadasSinResultado?: ResumenAnticipadasSinResultado; qSinMapear?: string }
 export type Pestana = 'facturables' | 'sin_mapear' | 'no_facturan' | 'detalles';
 
 const hoyGt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
-export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [], enProceso, antiguedad, pestanaInicial = 'facturables', qSinMapear = '' }: Props) {
+export function PorFacturarClient({ disponible, configurada, writeback, grupos, kpis, sync, total, sinMapear, noFacturan, clientes, detalles, detallesLista, agregadoEnSql, aperturas = {}, firmados = [] , paquetesPorNit, intermediarios = [], enProceso, antiguedad, pestanaInicial = 'facturables', anticipadasSinResultado, qSinMapear = '' }: Props) {
   const [pestana, setPestana] = useState<Pestana>(pestanaInicial);
   const router = useRouter();
   const puede = usePuede();
@@ -120,6 +121,22 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
       {disponible && !configurada && (
         <div className="card" style={{ borderColor: 'var(--warn)', marginBottom: 16 }} role="status">
           <div className="card-pad" style={{ fontSize: 13 }}>Este deploy no tiene <strong>FACTURACION_API_KEY_AGENDA</strong>: no se trae nada de la Agenda ni se le escribe. Lo que se vea acá viene de pruebas o de un webhook.</div>
+        </div>
+      )}
+      {/* 048: solo un aviso (no crea ningún documento): se facturaron por anticipado y la Agenda las cerró sin cobro */}
+      {anticipadasSinResultado && anticipadasSinResultado.n > 0 && (
+        <div className="card" style={{ borderColor: 'var(--wine)', marginBottom: 16 }} role="status" data-aviso-anticipadas={anticipadasSinResultado.n} data-monto={anticipadasSinResultado.monto}>
+          <div className="card-pad" style={{ fontSize: 13, display: 'grid', gap: 6 }}>
+            <div><strong>{textoAvisoAnticipadas(anticipadasSinResultado, Q)}</strong> <span className="cell-mute">sin IVA · se facturaron por anticipado y en la Agenda quedaron sin cobro (desiste, no se presentó, cancelado). Revisá con el cliente si corresponde una nota de crédito: el sistema no crea ningún documento.</span></div>
+            <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
+              {anticipadasSinResultado.filas.slice(0, 20).map(f => (
+                <li key={f.componenteId} data-anticipada-sin-resultado={f.componenteId}>
+                  <span className="cell-strong">factura {f.noFactura || '—'}</span> · {f.nit ? <Link href={`/por-facturar/${encodeURIComponent('n-' + f.nit)}?cobro=todos`} style={{ color: 'var(--ink)' }}>{f.cliente}</Link> : f.cliente} · {f.persona || f.idExterno} · {f.servicio.toLowerCase()} · <span className="cell-mute">{f.estadoPrueba || f.motivo || 'sin cobro'}</span> · <span className="num">{Q(f.monto)}</span>
+                </li>
+              ))}
+            </ul>
+            {anticipadasSinResultado.n > 20 && <div className="cell-mute" style={{ fontSize: 12 }}>y {anticipadasSinResultado.n - 20} más.</div>}
+          </div>
         </div>
       )}
       {disponible && configurada && !writeback && (

@@ -22,7 +22,8 @@ import { indiceAlias, nombreBase, resolverNit } from '@/lib/tarifario/lookup';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
 import { configAgenda } from '@/lib/facturacion-agenda/config';
 import { AgendaApiError, crearAgendaApi, idsDe, resumirCuerpo, type AgendaApi, type LogSaliente } from '@/lib/facturacion-agenda/agenda-api';
-import { antesDelArranque, armarFactura, centroPorServicio, clasificarExpediente, expedienteALocal, facturasDelExpediente, montoParaAgenda, conPrecioEfectivo, pruebaEnCola, pruebaParaFactura, type ContextoPrecio, type PruebaCalculada, type PruebaParaFactura } from '@/lib/facturacion-agenda/mapeo';
+import { montoAnticipado, resumirAnticipadasSinResultado, type ResumenAnticipadasSinResultado } from '@/lib/facturacion-agenda/anticipadas';
+import { antesDelArranque, armarFactura, centroPorServicio, clasificarExpediente, expedienteALocal, facturasDelExpediente, montoParaAgenda, conPrecioEfectivo, esAnticipada, pruebaAnticipable, pruebaEnCola, pruebaParaFactura, type ContextoPrecio, type PruebaCalculada, type PruebaParaFactura } from '@/lib/facturacion-agenda/mapeo';
 export { facturasDelExpediente };
 import { agruparPorCliente, kpisPorFacturar, parseClave, type GrupoCliente, type KpisPorFacturar } from '@/lib/facturacion-agenda/resumen';
 import { diaGuatemala } from '@/lib/facturacion-agenda/fecha-resultado';
@@ -73,6 +74,7 @@ interface PruebaRow {
   /** 025 */ fecha_resultado?: string | null; fecha_resultado_fuente?: FuenteFechaResultado | null;
   /** 029 */ diferida_hasta?: string | null;
   /** 037 */ monto_ajustado?: number | string | null; ajuste_motivo?: string | null; ajuste_motivo_cliente?: boolean | null; ajustado_por?: string | null; ajustado_en?: string | null;
+  /** 048 */ anticipada_en?: string | null; anticipada_por?: string | null; anticipada_motivo?: string | null;
 }
 const rowToPrueba = (r: PruebaRow): PruebaLocal => ({
   id: r.id, expedienteId: r.expediente_id, idExterno: r.id_externo, servicio: r.servicio, estadoPrueba: r.estado_prueba ?? '', situacion: r.situacion, motivo: r.motivo ?? '', categoria: r.categoria ?? '', territorio: r.territorio ?? '',
@@ -81,6 +83,8 @@ const rowToPrueba = (r: PruebaRow): PruebaLocal => ({
   fechaResultado: r.fecha_resultado ?? null, fechaResultadoFuente: r.fecha_resultado_fuente ?? null, diferidaHasta: r.diferida_hasta ?? null, cubiertaPor: null,
   // 037: precio especial (una base sin la 037 no trae las columnas → sin ajuste)
   montoAjustado: num(r.monto_ajustado), ajusteMotivo: r.ajuste_motivo ?? '', ajusteMotivoCliente: r.ajuste_motivo_cliente === true, ajustadoPor: r.ajustado_por ?? null, ajustadoEn: r.ajustado_en ?? null,
+  // 048: facturación anticipada (una base sin la 048 no trae las columnas → no anticipada)
+  anticipadaEn: r.anticipada_en ?? null, anticipadaPor: r.anticipada_por ?? null, anticipadaMotivo: r.anticipada_motivo ?? null,
 });
 const num = (v: number | string | null | undefined): number | null => (v === null || v === undefined ? null : Number(v));
 const txt = (v: string | null | undefined): string => v ?? '';
@@ -815,6 +819,28 @@ export async function vistaPorFacturar(opts: { sinRpc?: boolean } = {}): Promise
   return { grupos, kpis, sync, total: Number(r.total ?? 0), sinMapear: { expedientes: kpis.sinMapear, empresas: kpis.clientesSinMapear }, noFacturan, clientes: clientesSlim, detalles, agregadoEnSql: enSql, paquetesPorNit, intermediarios: resumirIntermediarios(filasInt ?? []), enProceso: enProc ? { total: enProc.total, soloEnProceso } : undefined, antiguedad: r.antiguedad ? { soloEnDetalle: [...soloEnDetalle.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')) } : undefined };
 }
 
+/**
+ * 048: pruebas facturadas por anticipado que después quedaron `no_cobra` en la Agenda (desiste, no se presentó, cancelado).
+ * Aviso de Por facturar «Anticipadas sin resultado». Fail-soft: sin la 048 (o ante un error) → resumen vacío.
+ */
+export async function anticipadasSinResultado(): Promise<ResumenAnticipadasSinResultado> {
+  const sb = supabase(); if (!sb) return resumirAnticipadasSinResultado([]);
+  const { data, error } = await sb.from('facturacion_componente')
+    .select('id, id_externo, servicio, estado_prueba, motivo, no_factura, monto_calculado, monto_ajustado, anticipada_en, anticipada_motivo, facturacion_expediente!inner(persona, nit_resuelto, empresa_nombre_externo)')
+    .eq('fuente', FUENTE).eq('situacion', 'no_cobra').not('anticipada_en', 'is', null).not('factura_id', 'is', null).order('no_factura').limit(1000);
+  if (error) { if (!/anticipada_/.test(error.message)) console.error('anticipadasSinResultado:', error.message); return resumirAnticipadasSinResultado([]); }
+  type Fila = { id: string; id_externo: string; servicio: string; estado_prueba: string | null; motivo: string | null; no_factura: string | null; monto_calculado: number | string | null; monto_ajustado: number | string | null; anticipada_en: string | null; anticipada_motivo: string | null; facturacion_expediente: { persona: string | null; nit_resuelto: string | null; empresa_nombre_externo: string | null } };
+  const filas = (data ?? []) as unknown as Fila[];
+  if (!filas.length) return resumirAnticipadasSinResultado([]);
+  const razon = razonPorNitDe(await getClientes());
+  return resumirAnticipadasSinResultado(filas.map(r => ({
+    componenteId: r.id, idExterno: r.id_externo, persona: r.facturacion_expediente.persona ?? '', servicio: r.servicio, estadoPrueba: r.estado_prueba ?? '', motivo: r.motivo ?? '',
+    noFactura: r.no_factura ?? '', monto: montoAnticipado({ montoCalculado: num(r.monto_calculado), montoAjustado: num(r.monto_ajustado) }),
+    nit: r.facturacion_expediente.nit_resuelto, cliente: (r.facturacion_expediente.nit_resuelto && razon.get(r.facturacion_expediente.nit_resuelto)) || r.facturacion_expediente.empresa_nombre_externo || '—',
+    anticipadaEn: r.anticipada_en, anticipadaMotivo: r.anticipada_motivo ?? '',
+  })));
+}
+
 export interface EmpresaSinMapear { empresaIdExterno: string; empresaNombreExterno: string; expedientes: number; fechaMasAntigua: string | null; fechaMasReciente: string | null; /** 040: etiqueta del intermediario (forma B: etiquetada pero todavía sin mapear) */ intermediario?: string | null }
 export interface PaginaSinMapear { filas: EmpresaSinMapear[]; totalEmpresas: number; totalExpedientes: number; limite: number; desde: number; agregadoEnSql: boolean }
 
@@ -1016,8 +1042,9 @@ export async function emitirFacturaAgenda(input: EmitirInput, actor: string, opt
     const e = porId.get(p0.idExterno);
     const p = e?.pruebas.find(x => x.id === p0.id);
     if (!e || !p) return { ok: false, error: 'Alguna prueba ya no está en el espejo: recargá la pantalla.' };
-    const cobrable = conPrecioEfectivo(p) && pruebaEnCola({ ...p, detalleId: null }, e);   // 037: monto efectivo
-    if (!cobrable) return { ok: false, error: `${e.persona || e.idExterno} · ${p.servicio}: ${p.facturaId ? `ya está en la factura ${p.noFactura}` : p.situacion !== 'cobra' ? `${p.situacion === 'pendiente' ? 'sin resultado todavía' : 'no se cobra'} (${p.motivo})` : p.estadoTarifa !== 'resuelta' ? 'sin tarifa' : 'el cobro ya no está pendiente en la Agenda'}. Solo se facturan pruebas con resultado, precio y en cola.` };
+    // 037: monto efectivo. 048: una prueba pendiente pasa solo si quedó marcada como anticipada al armar el detalle.
+    const cobrable = (conPrecioEfectivo(p) && pruebaEnCola({ ...p, detalleId: null }, e)) || (esAnticipada(p) && pruebaAnticipable({ ...p, detalleId: null }, e));
+    if (!cobrable) return { ok: false, error: `${e.persona || e.idExterno} · ${p.servicio}: ${p.facturaId ? `ya está en la factura ${p.noFactura}` : p.situacion !== 'cobra' ? `${p.situacion === 'pendiente' ? (esAnticipada(p) ? 'se marcó por anticipado pero su expediente ya no se puede facturar' : 'sin resultado todavía') : 'no se cobra'} (${p.motivo})` : p.estadoTarifa !== 'resuelta' ? 'sin tarifa' : 'el cobro ya no está pendiente en la Agenda'}. Solo se facturan pruebas con resultado, precio y en cola.` };
     pruebas.push(pruebaParaFactura(p, e.persona));
   }
   const nits = new Set(exps.map(e => e.nitResuelto));

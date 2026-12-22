@@ -23,6 +23,8 @@ export interface LineaPublica {
   servicio: string; resultado: string; categoria: string; territorio: string; /** 030: precio CON IVA de la prueba (como en la factura); 037: ya con el precio especial si lo tiene (sin tachar la tarifa) */ monto: number;
   /** 037: motivo del precio especial, SOLO si es de tipo cliente (los internos no llegan al navegador). */
   notaPrecio?: string;
+  /** 048: facturada por anticipado (el proceso sigue en curso): la línea lleva la marca «Anticipado» y `resultado` trae su estado real. */
+  anticipada?: boolean;
   /** Respuesta previa (versión anterior) y lo que Golden contestó, para la versión corregida. */
   previa?: { decision: Decision; nota: string; respuestaGolden: string } | null;
   /** Respuesta de esta versión (cuando el link ya se respondió: solo lectura). */
@@ -33,6 +35,8 @@ export interface DetallePublico {
   correlativo: string; version: number; titulo: string; dirigidoA: string; cliente: string; emisor: string; /** logo servido desde este dominio (o null) */ logoUrl: string | null; notas: string;
   /** 030: total = Σ precios con IVA; subtotal = base sin IVA (total / 1.12); iva = total − base */
   lineas: LineaPublica[]; subtotal: number; iva: number; total: number; expiraEn: string; huella: string;
+  /** 048: nota al pie cuando alguna línea se factura por anticipado ('' / ausente = no hay). */
+  notaAnticipadas?: string;
   /** Si ya se respondió: cómo quedó. */
   resultado?: { estado: 'aprobada' | 'con_observaciones'; respondidoEn: string | null; nombre: string; cargo: string; observaciones: number } | null;
 }
@@ -96,6 +100,8 @@ export const etiquetaResultadoPublico = (servicio: string, estadoPrueba: string 
   const nombre = s === 'POLIGRAFO' ? 'Polígrafo' : s === 'POLIGRAFO BASIC' ? 'Polígrafo basic' : s === 'SOCIOECONOMICO' ? 'Socioeconómico' : s === 'SOCIOECONOMICO VIRTUAL' ? 'Socioeconómico virtual' : s === 'FEE VISITA SOCIO CANCELADO' ? 'Fee de visita' : s ? s.charAt(0) + s.slice(1).toLowerCase() : '';
   return e ? `${nombre} — ${e.toLowerCase()}` : nombre;
 };
+/** 048: una prueba facturada por anticipado que sigue en curso: «Socioeconómico — en proceso» (su estado real, legible). */
+export const etiquetaEnCursoPublico = (servicio: string, estadoLegible: string): string => { const nombre = etiquetaResultadoPublico(servicio, ''); return `${nombre} — ${estadoLegible.toLowerCase()}`; };
 
 /** Huella corta para mostrar ("A1B2 C3D4 E5F6"): los primeros 12 hex del sha256, en grupos de 4. */
 export const huellaCorta = (hash: string | null | undefined): string => (hash ? hash.slice(0, 12).replace(/(.{4})(?=.)/g, '$1 ').toUpperCase() : '');

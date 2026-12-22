@@ -61,8 +61,8 @@ const exp = (id: string, extra: Partial<ExpedienteAgenda> = {}): ExpedienteAgend
   ok(/estimacionEnProceso/.test(db) && /pruebaEnProceso/.test(db) && /\.range\(/.test(db), 'la lectura usa la regla pura y pagina (no depende del tope de 1,000 filas)');
   ok(/expedienteEnCola\(e\)/.test(puro), '«en proceso» reusa la regla de cola del expediente (expedienteEnCola), no la redefine');
   let diff = '';
-  try { diff = execSync('git diff --name-only origin/main -- src/lib/tarifario src/lib/facturacion-agenda/mapeo.ts src/lib/facturacion-agenda/situacion.ts src/lib/facturacion-agenda/produccion.ts src/components/por-facturar/produccion-mensual.tsx', { encoding: 'utf8' }).trim(); } catch { diff = '(sin git)'; }
-  ok(diff === '', `no se tocó el tarifario, su lookup, mapeo.ts, situacion.ts ni producción mensual${diff ? ` → ${diff}` : ''}`);
+  try { diff = execSync('git diff --name-only origin/main -- src/lib/tarifario src/lib/facturacion-agenda/produccion.ts src/components/por-facturar/produccion-mensual.tsx', { encoding: 'utf8' }).trim(); } catch { diff = '(sin git)'; }
+  ok(diff === '', `no se tocó el tarifario, su lookup ni producción mensual (mapeo.ts y situacion.ts ganan la facturación anticipada, 048)${diff ? ` → ${diff}` : ''}`);
   const sqlSinComentarios = sql.replace(/--.*$/gm, '');
   ok(/update ayuda/.test(sqlSinComentarios) && !/create |alter |drop |delete |insert /i.test(sqlSinComentarios), 'la 042 solo actualiza la ayuda (ni tablas, ni columnas, ni funciones)');
   ok(/not like '%\*\*En proceso:\*\*%'/.test(sql) && /slug = 'detalle-de-facturacion-armar-el-corte'/.test(sql), 'la 042 es idempotente y va al artículo «Detalle de facturación: armar el corte»');

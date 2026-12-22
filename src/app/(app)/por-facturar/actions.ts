@@ -52,7 +52,7 @@ export async function mapearClienteAction(input: { empresaIdExterno: string; emp
 }
 
 /** 019/024: generar el DETALLE (pre-liquidación) en borrador con las PRUEBAS seleccionadas; las reserva. */
-export async function crearDetalleAction(input: { idsExternos?: string[]; componenteIds?: string[]; notas?: string; /** 028 */ titulo?: string; dirigidoA?: string }): Promise<DetalleResult> {
+export async function crearDetalleAction(input: { idsExternos?: string[]; componenteIds?: string[]; notas?: string; /** 028 */ titulo?: string; dirigidoA?: string; /** 048 */ anticipadas?: string[]; motivoAnticipo?: string }): Promise<DetalleResult> {
   const permiso = await autorizar('facturar_agenda');
   if (!permiso.ok) return { ok: false, error: permiso.error };
   const r = await crearDetalle(input, permiso.email);

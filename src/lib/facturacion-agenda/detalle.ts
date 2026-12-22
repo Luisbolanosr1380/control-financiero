@@ -8,7 +8,8 @@
  */
 import { dimTexto, precioConIva, round2, totalesFel } from '@/lib/tarifario/canon';
 import { montoEfectivo, tienePrecioEspecial, type ExpedienteLocal, type PruebaLocal } from './tipos';
-import { resultadoLegible } from './situacion';
+import { estadoEnCursoLegible, resultadoLegible, NOMBRE_SERVICIO } from './situacion';
+import { lineaDeDetalle } from './mapeo';
 
 /** 044: 'anulada_por_factura' = su factura se anuló o se refacturó: el detalle quedó cerrado (no se reusa) y sus pruebas volvieron a la cola. */
 export type EstadoDetalle = 'borrador' | 'enviada' | 'con_observaciones' | 'aprobada' | 'facturada' | 'anulada' | 'anulada_por_factura';
@@ -71,10 +72,19 @@ export interface LineaDetalle {
   incluido: boolean; motivo: string;
   /** 037: precio especial de la línea (null = se cobra la tarifa): la tarifa que reemplaza (sin IVA y con IVA), el motivo y si el motivo se le muestra al cliente. */
   precioEspecial: { montoTarifa: number; montoTarifaConIva: number; motivo: string; cliente: boolean; por: string; en: string | null } | null;
+  /** 048: facturada por anticipado (marca «Anticipado»). `enCurso` = todavía no termina: `resultado` trae su estado real de la Agenda («Socioeconómico — en proceso»). */
+  anticipada: boolean; enCurso: boolean; /** estado real en la Agenda, legible («En proceso», «Agendado»); '' si ya terminó */ estadoEnCurso: string;
 }
 
 /** 030: total = Σ precio con IVA por prueba; subtotal (base) = round2(total / 1.12); iva = total − base (regla FEL). */
-export interface DocumentoDetalle { lineas: LineaDetalle[]; incluidas: LineaDetalle[]; faltantes: LineaDetalle[]; subtotal: number; iva: number; total: number }
+export interface DocumentoDetalle { lineas: LineaDetalle[]; incluidas: LineaDetalle[]; faltantes: LineaDetalle[]; subtotal: number; iva: number; total: number; /** 048: líneas incluidas facturadas por anticipado (0 = el documento no lleva la nota) */ anticipadas: number }
+
+/** 048: marca de la línea y nota al pie del documento (vista, PDF y enlace público) cuando hay pruebas facturadas por anticipado. */
+export const MARCA_ANTICIPADO = 'Anticipado';
+export const NOTA_ANTICIPADAS = 'Procesos en curso facturados por anticipado a solicitud del cliente. Se completarán en las fechas programadas y no se volverán a facturar.';
+/** 048: motivo sugerido al anticipar y el texto de la confirmación. */
+export const MOTIVO_ANTICIPO_SUGERIDO = 'A solicitud del cliente, cierre de año';
+export const textoConfirmarAnticipo = (n: number): string => `${n} prueba${n === 1 ? '' : 's'} todavía no termina${n === 1 ? '' : 'n'}. Se factura${n === 1 ? '' : 'n'} hoy y no se vuelve${n === 1 ? '' : 'n'} a facturar cuando termine${n === 1 ? '' : 'n'}.`;
 
 /**
  * Arma el documento (024): UNA LÍNEA POR PRUEBA reservada en el detalle (persona + prueba + resultado).
@@ -92,11 +102,14 @@ export function documentoDetalle(expedientes: readonly ExpedienteLocal[], prueba
   const lineas: LineaDetalle[] = pruebas.map(p => {
     const e = porId.get(p.idExterno);
     const efectivo = montoEfectivo(p) ?? 0;   // 037: precio especial o tarifa
-    const incluido = p.situacion === 'cobra' && p.estadoTarifa === 'resuelta' && efectivo > 0 && !!e && !e.eliminado;
+    // 048: una prueba pendiente es línea del documento solo si quedó marcada como anticipada
+    const incluido = lineaDeDetalle(p) && p.estadoTarifa === 'resuelta' && efectivo > 0 && !!e && !e.eliminado;
+    const enCurso = !!p.anticipadaEn && p.situacion === 'pendiente';
     const motivo = incluido ? '' : !e || e.eliminado ? 'eliminado en la Agenda' : p.situacion === 'no_cobra' ? `no se cobra (${p.motivo || 'cerrado'})` : p.situacion === 'pendiente' ? `sin resultado todavía (${p.estadoPrueba || 'pendiente'})` : p.estadoTarifa === 'sin_tarifa' ? 'sin tarifa' : p.estadoTarifa === 'cliente_sin_mapear' ? 'cliente sin mapear' : p.estadoTarifa.startsWith('excluido') ? 'no se factura por este flujo' : 'sin precio';
     return {
       idExterno: p.idExterno, componenteId: p.id, persona: e?.persona || p.idExterno, puesto: e?.puesto ?? '', fechaIngreso: e?.fechaIngreso ?? null, solicitante: String(e?.solicitante ?? '').replace(/\s+/g, ' ').trim().toUpperCase(),
-      servicio: p.servicio, resultado: resultadoLegible(p.servicio, p.estadoPrueba), componentes: '',
+      servicio: p.servicio, resultado: enCurso ? `${NOMBRE_SERVICIO[p.servicio] ?? p.servicio} — ${estadoEnCursoLegible(p.estadoPrueba).toLowerCase()}` : resultadoLegible(p.servicio, p.estadoPrueba), componentes: '',
+      anticipada: !!p.anticipadaEn, enCurso, estadoEnCurso: enCurso ? estadoEnCursoLegible(p.estadoPrueba) : '',
       categoria: dimTexto(p.categoria), territorio: dimTexto(p.territorio), monto: incluido ? round2(efectivo) : 0, montoConIva: incluido ? precioConIva(efectivo) : 0, incluido, motivo,
       precioEspecial: tienePrecioEspecial(p) ? { montoTarifa: round2(p.montoCalculado ?? 0), montoTarifaConIva: precioConIva(p.montoCalculado ?? 0), motivo: p.ajusteMotivo ?? '', cliente: !!p.ajusteMotivoCliente, por: p.ajustadoPor ?? '', en: p.ajustadoEn ?? null } : null,
     };
@@ -105,7 +118,7 @@ export function documentoDetalle(expedientes: readonly ExpedienteLocal[], prueba
   const incluidas = lineas.filter(l => l.incluido), faltantes = lineas.filter(l => !l.incluido);
   // 030: como la FEL: suma de precios con IVA, base por división, IVA por resta
   const { base: subtotal, iva, total } = totalesFel(incluidas.map(l => l.monto));
-  return { lineas, incluidas, faltantes, subtotal, iva, total };
+  return { lineas, incluidas, faltantes, subtotal, iva, total, anticipadas: incluidas.filter(l => l.anticipada).length };
 }
 
 /** 037: motivos de precio especial que se le muestran al cliente (PDF y link): solo los de tipo cliente, una línea por prueba. */

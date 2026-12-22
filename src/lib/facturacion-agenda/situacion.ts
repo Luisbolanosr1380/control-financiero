@@ -86,6 +86,20 @@ export function resultadoLegible(servicio: string, estadoPrueba: string | null |
   return e ? `${nombre} — ${e.toLowerCase()}` : nombre;
 }
 
+/** 048: estado REAL de una prueba que todavía no termina, para el documento que ve el cliente: «En proceso», «Agendado»… */
+const ESTADO_EN_CURSO: Record<string, string> = {
+  'SOCIO-EN PROCESO': 'En proceso', 'SOCIO PRELIMINAR': 'En proceso', 'SOCIO-EN REVISION': 'En revisión', 'SOCIO EN REVISION SIN VISITA': 'En revisión',
+  'GOLDEN-STANDBY': 'En espera', 'EN COLA': 'En cola', AGENDADO: 'Agendado', AGENDADA: 'Agendado', 'EN PROCESO': 'En proceso', '': 'En proceso',
+};
+export function estadoEnCursoLegible(estadoPrueba: string | null | undefined): string {
+  const e = normEstado(estadoPrueba);
+  if (e in ESTADO_EN_CURSO) return ESTADO_EN_CURSO[e];
+  const t = e.toLowerCase().replace(/-/g, ' ');
+  return t ? t[0].toUpperCase() + t.slice(1) : 'En proceso';
+}
+/** 048: «Socioeconómico — en proceso (anticipado)»: lo que queda escrito en el renglón de la factura de una prueba anticipada. */
+export const resultadoAnticipado = (servicio: string, estadoPrueba: string | null | undefined): string => `${NOMBRE_SERVICIO[servicio] ?? servicio} — ${estadoEnCursoLegible(estadoPrueba).toLowerCase()} (anticipado)`;
+
 export const NOMBRE_SERVICIO: Record<string, string> = {
   POLIGRAFO: 'Polígrafo', 'POLIGRAFO BASIC': 'Polígrafo basic', SOCIOECONOMICO: 'Socioeconómico', 'SOCIOECONOMICO VIRTUAL': 'Socioeconómico virtual', 'SOCIOECONOMICO EMPRESARIAL': 'Socioeconómico empresarial',
   [SERVICIO_FEE]: 'Fee visita (socio cancelado)', INFORNET: 'Infornet', 'VISITA DOMICILIAR': 'Visita domiciliar', 'ENTREVISTA FORENSE': 'Entrevista forense', PDA: 'PDA',
