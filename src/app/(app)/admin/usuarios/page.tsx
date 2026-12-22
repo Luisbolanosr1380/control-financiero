@@ -7,6 +7,10 @@ import { getResumenUsoMensual, getTotalesMes } from '@/lib/db/uso-auros';
 import { DEPLOYS } from '@/lib/config/deploys';
 import { AdminUsuariosClient } from '@/components/admin/usuarios-client';
 import { AccesosClient } from '@/components/admin/accesos-client';
+import { AurosMovilAdmin } from '@/components/admin/auros-movil-admin';
+import { AJUSTES_DEFAULT, getAjustesDeTodos, type AjustesUsuario } from '@/lib/db/usuario-ajustes';
+import { registroDeMensajes, type MensajeRegistro } from '@/lib/auros/mensajes';
+import { LIMITE_MENSAJES_DIA } from '@/lib/auros/mensajes-reglas';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +53,15 @@ export default async function AdminUsuariosPage() {
     };
   });
 
+  // AUROS MÓVIL (049): inicio del teléfono y permiso de enviar, por usuario de ESTA empresa; y el registro de envíos.
+  const [ajustes, registro] = await Promise.all([
+    getAjustesDeTodos().catch(() => ({ disponible: false, porEmail: {} as Record<string, AjustesUsuario> })),
+    registroDeMensajes().catch(() => ({ disponible: false, mensajes: [] as MensajeRegistro[] })),
+  ]);
+  const usuariosMovil = usuarios
+    .filter(u => u.tipo === 'usuario' && !u.bloqueado && rolAqui.has(u.email))
+    .map(u => ({ id: u.id, nombre: u.nombre, email: u.email, rol: rolAqui.get(u.email)!, usaAuros: PERMISSIONS[rolAqui.get(u.email)!].aurosChat, ...(ajustes.porEmail[u.email] ?? AJUSTES_DEFAULT) }));
+
   return (
     <>
       <AccesosClient
@@ -59,6 +72,7 @@ export default async function AdminUsuariosPage() {
         misAccesos={accesosEfectivos(meta, email).accesos}
         errorClerk={errorClerk}
       />
+      <AurosMovilAdmin usuarios={usuariosMovil} disponible={ajustes.disponible && registro.disponible} mensajes={registro.mensajes} limiteDiario={LIMITE_MENSAJES_DIA} />
       <AdminUsuariosClient usuarios={usoAI} totales={totales} miEmail={email} />
     </>
   );

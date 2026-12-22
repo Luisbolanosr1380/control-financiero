@@ -8,6 +8,11 @@ import { getServiciosActivos, describirLineasParaPrompt } from '@/lib/db/lineas-
 import { buildSystemPrompt, hoyGuatemala } from '@/lib/ai/system-prompt';
 import { cifrasNuevas } from '@/lib/ai/guardas';
 import { googleConHerramientas as google, MODELO_AUROS } from '@/lib/ai/modelo';
+import { toolsMensajes } from '@/lib/ai/tools-mensajes';
+import { directorioInterno } from '@/lib/auros/directorio';
+import { getAjustesUsuario } from '@/lib/db/usuario-ajustes';
+import { detalleDe } from '@/lib/movil/respuesta';
+import type { BorradorMensaje } from '@/lib/auros/mensajes-reglas';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -18,6 +23,8 @@ const MAX_STEPS = 8;
 interface ChatRequest {
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
   newMessage: string;
+  /** 'movil' = la app del teléfono: respuestas cortas, tarjetas y (con permiso) el borrador de mensajes. */
+  canal?: string;
 }
 
 export async function POST(req: Request) {
@@ -28,7 +35,7 @@ export async function POST(req: Request) {
   // ──────────────────────────────────────────────────────────
   // F-030: control de permisos + rate limit por rol
   // ──────────────────────────────────────────────────────────
-  const { email, rol } = await getSesion();
+  const { email, rol, nombre } = await getSesion();
   if (!rol) {
     return Response.json({ ok: false, error: 'NO_AUTORIZADO', mensaje: 'Tu correo no está autorizado para usar este sistema.' }, { status: 401 });
   }
@@ -72,6 +79,16 @@ export async function POST(req: Request) {
   const historial: CoreMessage[] = (body.messages ?? []).map(m => ({ role: m.role, content: m.content }));
   const messages: CoreMessage[] = [...historial, { role: 'user', content: nuevo }];
 
+  // AUROS MÓVIL (049): el canal cambia solo la forma de la respuesta. `prepararMensaje` (arma un borrador, no envía)
+  // se le da al modelo únicamente en el teléfono y si el usuario tiene el permiso por usuario `auros_enviar`.
+  const canal = body.canal === 'movil' ? 'movil' as const : 'escritorio' as const;
+  const puedeEnviar = canal === 'movil' && (await getAjustesUsuario(email)).aurosEnviar;
+  let directorio: ReturnType<typeof directorioInterno> | null = null;
+  const herramientas = puedeEnviar
+    ? { ...aiTools, ...toolsMensajes({ remitenteNombre: nombre, directorio: () => (directorio ??= directorioInterno()) }) }
+    : aiTools;
+  const sistema = (lineas: string) => buildSystemPrompt(hoyGuatemala(), lineas, { canal, puedeEnviar });
+
   try {
     const t0 = Date.now();
     // FIX-DASHBOARD-ANALITICA-HIT: las líneas y su naturaleza entran al
@@ -81,9 +98,9 @@ export async function POST(req: Request) {
       .catch(() => describirLineasParaPrompt([]));
     const consultar = (sinRazonamiento = false) => generateText({
       model: google(MODELO),
-      system: buildSystemPrompt(hoyGuatemala(), lineasPrompt),
+      system: sistema(lineasPrompt),
       messages,
-      tools: aiTools,
+      tools: herramientas,
       maxSteps: MAX_STEPS,
       temperature: 0.3,
       // Las respuestas vacías de gemini-2.5-flash vienen del modo "thinking": el reintento va sin él.
@@ -100,14 +117,14 @@ export async function POST(req: Request) {
     if (sinTools() && cifrasNuevas(result.text, historial).length > 0) {
       console.warn('Auros: montos sin tools — se fuerza una ronda de tools', JSON.stringify({ cifras: cifrasNuevas(result.text, historial).slice(0, 5) }));
       const forzado = await generateText({
-        model: google(MODELO), system: buildSystemPrompt(hoyGuatemala(), lineasPrompt),
+        model: google(MODELO), system: sistema(lineasPrompt),
         messages, tools: aiTools, toolChoice: 'required', maxSteps: 1, temperature: 0.3,
       });
       pasosForzados = forzado.steps;
       mensajesTurno = [...messages, ...forzado.response.messages];
       result = await generateText({
-        model: google(MODELO), system: buildSystemPrompt(hoyGuatemala(), lineasPrompt),
-        messages: mensajesTurno, tools: aiTools, maxSteps: MAX_STEPS - 1, temperature: 0.3,
+        model: google(MODELO), system: sistema(lineasPrompt),
+        messages: mensajesTurno, tools: herramientas, maxSteps: MAX_STEPS - 1, temperature: 0.3,
       });
     }
     // Si el último paso fue una llamada a tool (se agotaron los pasos), no hay texto:
@@ -117,7 +134,7 @@ export async function POST(req: Request) {
     if (!texto && [...pasosForzados, ...result.steps].some(st => (st.toolCalls ?? []).length > 0)) {
       pasoFinal = await generateText({
         model: google(MODELO),
-        system: buildSystemPrompt(hoyGuatemala(), lineasPrompt),
+        system: sistema(lineasPrompt),
         messages: [...mensajesTurno, ...result.response.messages],
         temperature: 0.3,
       });
@@ -135,13 +152,21 @@ export async function POST(req: Request) {
     let tokensInput = 0;
     let tokensOutput = 0;
     const funcionesUsadas: Array<{ nombre: string; argumentos: unknown }> = [];
+    let borrador: BorradorMensaje | null = null;
     for (const step of [...pasosForzados, ...result.steps, ...(pasoFinal?.steps ?? [])]) {
       tokensInput += Number(step.usage?.promptTokens ?? 0);
       tokensOutput += Number(step.usage?.completionTokens ?? 0);
       for (const call of step.toolCalls ?? []) {
         funcionesUsadas.push({ nombre: call.toolName, argumentos: call.args });
       }
+      // El último borrador que la herramienta armó BIEN en este turno: la pantalla lo muestra con «Enviar» / «Cancelar».
+      for (const r of (step.toolResults ?? []) as Array<{ toolName: string; result: unknown }>) {
+        if (r.toolName !== 'prepararMensaje') continue;
+        const res = r.result as { ok?: boolean; borrador?: BorradorMensaje } | null;
+        borrador = res?.ok === true && res.borrador ? res.borrador : null;
+      }
     }
+    if (!texto && borrador) texto = 'Te dejé el borrador para que lo revises.';
 
     const costoUSD = calcularCostoUSD(tokensInput, tokensOutput);
 
@@ -170,6 +195,7 @@ export async function POST(req: Request) {
       ms,
       consumoMensual,
       limite: Number.isFinite(limite) ? limite : null,
+      ...(canal === 'movil' ? { borrador, detalle: detalleDe(funcionesUsadas.map(f => f.nombre), rol) } : {}),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

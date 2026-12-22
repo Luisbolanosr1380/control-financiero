@@ -28,7 +28,7 @@ const rd = (f: string) => fs.readFileSync(path.join(REPO, 'scripts', f), 'utf8')
 /* ───────────── Clasificación de scripts/ ───────────── */
 
 /** Escriben siempre: la base se pide con `hit` (validadores) o `--env hit` (E2E). */
-const VALIDADORES = ['auros', 'auros-periodos', 'cobranza-recordatorios', 'cobranza', 'conciliacion', 'detalle-digital', 'detalle-filtros', 'detalle-firmado', 'etiquetas', 'factoraje',
+const VALIDADORES = ['auros', 'auros-movil', 'auros-periodos', 'cobranza-recordatorios', 'cobranza', 'conciliacion', 'detalle-digital', 'detalle-filtros', 'detalle-firmado', 'etiquetas', 'factoraje',
   'facturacion-agenda', 'facturacion-seguimiento', 'facturas-buscar', 'identificar-retencion', 'iva-fel', 'mapa-precios', 'movil', 'nc-fel', 'nit-duplicado',
   'no-factura', 'paquete-varios-nit', 'paquetes', 'presupuesto', 'reporte-facturacion', 'roadmap', 'tarifario', 'tesoreria', 'writes'].map(n => `validate-${n}.ts`);
 const E2E = ['cambiar-nit', 'cobranza', 'cobranza-recordatorios', 'detalle-digital', 'detalle-filtros', 'detalle-firmado', 'facturacion-seguimiento',

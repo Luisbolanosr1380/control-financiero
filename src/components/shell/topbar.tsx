@@ -2,6 +2,8 @@
 
 import { I } from '@/components/common/icons';
 import { UserButton } from '@clerk/nextjs';
+import Link from 'next/link';
+import { Bell } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { PeriodPicker } from './period-picker';
 
@@ -9,6 +11,8 @@ interface TopbarProps {
   aiOpen: boolean;
   setAiOpen: (open: boolean) => void;
   onSearch: () => void;
+  /** Mensajes de Auros sin leer (049). La campana solo aparece si hay alguno o si ya se está en /mensajes. */
+  mensajesSinLeer?: number;
 }
 
 const ROUTE_CRUMBS: Record<string, string[]> = {
@@ -28,6 +32,7 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
   '/asientos':    ['Contabilidad', 'Asientos'],
   '/estados':     ['Contabilidad', 'Estados'],
   '/ai':          ['Inteligencia'],
+  '/mensajes':    ['Mensajes'],
 };
 
 function getCrumbs(pathname: string | null): string[] {
@@ -42,7 +47,7 @@ function getCrumbs(pathname: string | null): string[] {
   return ROUTE_CRUMBS[pathname] ?? [pathname.slice(1)];
 }
 
-export function Topbar({ aiOpen, setAiOpen, onSearch }: TopbarProps) {
+export function Topbar({ aiOpen, setAiOpen, onSearch, mensajesSinLeer = 0 }: TopbarProps) {
   const pathname = usePathname();
   const crumbs = getCrumbs(pathname);
 
@@ -75,6 +80,11 @@ export function Topbar({ aiOpen, setAiOpen, onSearch }: TopbarProps) {
         >
           <I.Sparkles size={13} /> Auros
         </button>
+        {(mensajesSinLeer > 0 || pathname === '/mensajes') && (
+          <Link href="/mensajes" className="btn btn-secondary" aria-label={`Mensajes: ${mensajesSinLeer} sin leer`} title="Mensajes que te escribieron desde Auros">
+            <Bell size={13} /> {mensajesSinLeer > 0 ? mensajesSinLeer : 'Mensajes'}
+          </Link>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', marginLeft: 4 }}>
           <UserButton />
         </div>
