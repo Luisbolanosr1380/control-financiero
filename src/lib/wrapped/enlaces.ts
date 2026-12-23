@@ -10,6 +10,7 @@ export interface EnlaceWrapped {
   id: string; anio: number; destinatario: string; mostrarClientes: boolean;
   creadoPor: string; creadoEn: string; venceEn: string; renovadoEn: string | null; revocadoEn: string | null;
   /** aperturas registradas y la última */ aperturas: number; ultimaApertura: string | null;
+  /** 051: se guardó cifrado y se puede volver a copiar desde Admin */ recuperable: boolean;
 }
 export type EstadoEnlace = 'vigente' | 'vencido' | 'revocado';
 
