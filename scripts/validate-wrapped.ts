@@ -11,7 +11,8 @@
  *  D. `hit`: siembra facturas de 2 años (1990 y 1991: años que ninguna base usa) con clientes ficticios y comprueba las
  *     cifras por la capa de la app, el mensaje de cierre, la foto, y que el enlace vence, se renueva, se revoca y que
  *     sin token no se ve nada. Si HIT no tiene la 050, lo que la necesita queda en pausa (⏸) y lo dice.
- *  E. `golden`: SOLO LECTURA. Las cifras de 2026 al 22-dic-2026 contra las del Wrapped hecho a mano.
+ *  E. `golden`: SOLO LECTURA. Las cifras de 2026 al 22-dic-2026 contra las del Wrapped hecho a mano, que llegan por
+ *     la variable WRAPPED_ESPERADO (el repo es público: las cifras de la empresa no se escriben en el código).
  *
  * Uso: npx tsx scripts/validate-wrapped.ts puro
  *      PGLITE_DIR=<carpeta con @electric-sql/pglite> npx tsx scripts/validate-wrapped.ts local
@@ -216,19 +217,19 @@ function comprobarCifras(d: WrappedDatos, de: string) {
   /* ───────────── E. Golden, solo lectura ───────────── */
   if (BASE === 'golden') {
     console.log('\nE. Golden (solo lectura): 2026 al 22-dic-2026 contra el Wrapped hecho a mano');
+    // El repo es público: las cifras de la empresa NO se escriben acá. Lo esperado llega por WRAPPED_ESPERADO (JSON),
+    // por ejemplo {"sinIva":0,"facturas":0,"clientes":0,"cobrado":0,"conIva":0,"top":[0,0]}; sin eso solo se revisa la forma.
     const { getWrapped } = await import('../src/lib/db/wrapped');
     const d = await getWrapped(2026, undefined, '2026-12-22');
     const R = Math.round;
-    ok(R(d.facturado.sinIva) === 2818819, `facturado sin IVA: Q2,818,819 — Q${R(d.facturado.sinIva).toLocaleString('en-US')}`);
-    ok(d.facturas.n === 806, `facturas: 806 — ${d.facturas.n}`);
-    ok(d.clientes.distintos === 221, `clientes distintos: 221 — ${d.clientes.distintos}`);
-    ok(R(d.cobrado.monto) === 2796148, `cobrado: Q2,796,148 — Q${R(d.cobrado.monto).toLocaleString('en-US')}`);
-    ok(R(d.facturado.conIva) === 3136538 && R(d.facturado.promedioMensual) === 234902 && d.cobrado.n === 926 && d.cobrado.pct === 89, `con IVA Q3,136,538, promedio Q234,902, 926 cobros, 89% — ${R(d.facturado.conIva)} / ${R(d.facturado.promedioMensual)} / ${d.cobrado.n} / ${d.cobrado.pct}`);
-    ok(d.mejorMes?.mes === 3 && R(d.mejorMes.monto) === 364068 && d.peorMes?.mes === 8 && R(d.peorMes.monto) === 122934, `marzo el mejor mes (Q364,068) y agosto el más flojo (Q122,934) — ${JSON.stringify([d.mejorMes, d.peorMes])}`);
-    ok(JSON.stringify(d.rachas) === JSON.stringify({ creciendo: [{ mes: 2, pct: 45 }, { mes: 3, pct: 7 }], salto: { mes: 9, pct: 146 }, remontada: { mes: 11, pct: 97 } }), `rachas: febrero +45% y marzo +7%; septiembre +146%; noviembre +97% — ${JSON.stringify(d.rachas)}`);
-    ok(d.facturas.diaTop?.fecha === '2026-09-11' && d.facturas.diaTop.n === 21 && R(d.facturaMayor) === 48468, `día más intenso: 11 de septiembre con 21 facturas; la más grande, Q48,468 — ${JSON.stringify(d.facturas.diaTop)} / ${R(d.facturaMayor)}`);
-    ok(JSON.stringify(d.clientes.top.map(c => R(c.monto))) === JSON.stringify([372317, 145214, 111014, 108946, 103875, 91830, 86494, 86396, 79000, 65089]) && d.clientes.top[0].pct === 13 && d.clientes.top[0].facturas === 25, `los 10 montos del ranking de clientes coinciden; el número 1 lleva 13% en 25 facturas — ${JSON.stringify(d.clientes.top.map(c => R(c.monto)))}`);
-    ok(d.servicios.estrella?.nombre === 'Polígrafo' && d.servicios.estrella.pct === 48 && Math.abs(d.servicios.estrella.n - 3615) <= 5 && d.servicios.familias[1]?.nombre === 'Socioeconómico' && Math.abs(d.servicios.familias[1].n - 2502) <= 5 && d.personas >= 7300, `servicio estrella Polígrafo, 48% (la Agenda se sigue moviendo: se aceptan ±5 sobre 3,615 / 2,502) — ${JSON.stringify(d.servicios)} · ${d.personas} personas`);
+    let esp: Record<string, unknown> = {};
+    try { esp = JSON.parse(process.env.WRAPPED_ESPERADO ?? '{}'); } catch { ok(false, 'WRAPPED_ESPERADO no es un JSON válido'); }
+    const real: Record<string, unknown> = { sinIva: R(d.facturado.sinIva), conIva: R(d.facturado.conIva), promedio: R(d.facturado.promedioMensual), facturas: d.facturas.n, clientes: d.clientes.distintos, cobrado: R(d.cobrado.monto), cobros: d.cobrado.n, pctCobrado: d.cobrado.pct, mejorMes: d.mejorMes?.mes, peorMes: d.peorMes?.mes, facturaMayor: R(d.facturaMayor), diaTop: d.facturas.diaTop?.fecha, rachas: JSON.stringify(d.rachas), top: JSON.stringify(d.clientes.top.map(c => R(c.monto))) };
+    const claves = Object.keys(esp);
+    if (!claves.length) enPausa('sin WRAPPED_ESPERADO: no se comparan cifras (el repo es público y no las guarda)');
+    for (const k of claves) { const e = Array.isArray(esp[k]) || (esp[k] && typeof esp[k] === 'object') ? JSON.stringify(esp[k]) : esp[k]; ok(k in real && real[k] === e, `${k}: coincide con lo esperado${real[k] === e ? '' : ' — NO coincide'}`); }
+    ok(d.enCurso === false || d.corte === '2026-12-22', `corte al 22 de diciembre de 2026 (${d.corte})`);
+    ok(d.facturas.n > 0 && d.meses.length === 12 && d.clientes.top.length === 10 && d.servicios.estrella !== null && d.personas > 0, 'el año trae facturas, 12 meses, top 10, servicio estrella y personas evaluadas');
     ok(d.comparacion === null, '2025 está incompleto en el sistema (empieza en septiembre): no se muestra la comparación');
   }
 
