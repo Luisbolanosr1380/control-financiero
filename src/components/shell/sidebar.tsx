@@ -106,6 +106,7 @@ function buildNav(opts: { facturasVencidasCount?: number; deudasVencidasCount?: 
     ...(esAdmin ? [{ href: '/admin/roadmap', label: 'Roadmap', icon: 'TrendUp' as IconName }] : []),   // F-ROADMAP
     ...(esAdmin ? [{ href: '/admin/precios', label: 'Mapa de precios', icon: 'PieChart' as IconName }] : []),   // MAPA DE PRECIOS (027): solo admin; la seguridad real está en la página y el loader
   ];
+  if (p('ver_meta')) adminItems.push({ href: '/admin/wrapped', label: 'Wrapped', icon: 'TrendUp' as IconName });   // WRAPPED ANUAL (050): el resumen del año (quien ve Meta)
   if (adminItems.length) groups.push({ group: 'Admin', items: adminItems });
 
   // F-046: ayuda al final, accesible para todos los roles.
