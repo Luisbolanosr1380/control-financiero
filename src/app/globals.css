@@ -1242,3 +1242,9 @@ input:focus, textarea:focus, select:focus, button:focus { outline: none; }
 .table-clientes .col-cli { position: sticky; left: 0; z-index: 1; background: var(--paper); min-width: 200px; max-width: 280px; white-space: normal; box-shadow: 8px 0 8px -8px rgba(0, 0, 0, 0.12); }
 .table-clientes thead th.col-cli { background: var(--bg-2); z-index: 2; }
 .table-clientes tbody tr:hover td.col-cli { background: var(--paper-tint); }
+
+/* Wrapped · acciones de cada enlace en una sola fila, del mismo alto */
+.wr-acciones { display: flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: nowrap; }
+.wr-acciones .btn, .wr-acciones .wr-renovar { height: 30px; }
+.wr-acciones .wr-renovar { width: auto; font-size: 12.5px; padding: 0 26px 0 10px; }
+@media (max-width: 760px) { .wr-acciones { flex-wrap: wrap; justify-content: flex-start; } }

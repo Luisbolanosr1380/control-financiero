@@ -222,8 +222,10 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
                       return (
                         <tr key={e.id} style={{ borderTop: '1px solid var(--line)' }}>
                           <td style={{ padding: '8px 8px 8px 0' }}>
-                            <div style={{ fontWeight: 600 }}>{e.destinatario || 'Sin destinatario'}</div>
-                            <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{e.mostrarClientes ? 'con nombres de clientes' : 'sin nombres de clientes'} · lo generó {e.creadoPor}</div>
+                            {(() => { const m = /^(.*?)\s*<([^>]+)>$/.exec(e.destinatario); return <>
+                              <div style={{ fontWeight: 600 }}>{(m ? m[1] : e.destinatario) || 'Sin destinatario'}</div>
+                              <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{m ? `${m[2]} · ` : ''}{e.mostrarClientes ? 'con nombres de clientes' : 'sin nombres de clientes'}</div>
+                            </>; })()}
                           </td>
                           <td style={{ padding: 8 }}><span className={`badge ${estado === 'vigente' ? (porVencer(e, ahora) ? 'badge-warn' : 'badge-olive') : estado === 'vencido' ? 'badge-wine' : 'badge-mute'}`}>{estado === 'vigente' ? 'Vigente' : estado === 'vencido' ? 'Vencido' : 'Revocado'}</span></td>
                           <td style={{ padding: 8 }}>
@@ -231,20 +233,20 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
                           </td>
                           <td style={{ padding: 8, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{e.aperturas}</td>
                           <td style={{ padding: 8 }}>{e.ultimaApertura ? formatearFechaCompacta(e.ultimaApertura) : 'Sin abrir'}</td>
-                          <td style={{ padding: '8px 0 8px 8px', whiteSpace: 'nowrap', textAlign: 'right' }}>
+                          <td style={{ padding: '8px 0 8px 8px' }}>
                             {estado !== 'revocado' && (
-                              <>
+                              <div className="wr-acciones">
                                 {e.recuperable
-                                  ? <button type="button" className="btn btn-secondary" style={{ marginRight: 6 }} disabled={ocupado} onClick={() => verEnlace(e)}>Copiar enlace</button>
-                                  : <button type="button" className="btn btn-secondary" style={{ marginRight: 6 }} disabled={ocupado} title="Este enlace se generó antes de que el sistema pudiera guardarlo: se reemplaza por uno nuevo y el anterior se revoca." onClick={() => nuevoEnlace(e)}>Nuevo enlace</button>}
-                                <select className="input" style={{ width: 'auto', fontSize: 12, padding: '4px 6px', marginRight: 6 }} value="" disabled={ocupado} aria-label={`Renovar el enlace de ${e.destinatario || 'sin destinatario'}`}
+                                  ? <button type="button" className="btn btn-secondary" disabled={ocupado} onClick={() => verEnlace(e)}>Copiar enlace</button>
+                                  : <button type="button" className="btn btn-secondary" disabled={ocupado} title="Este enlace se generó antes de que el sistema pudiera guardarlo: se reemplaza por uno nuevo y el anterior se revoca." onClick={() => nuevoEnlace(e)}>Nuevo enlace</button>}
+                                <select className="input wr-renovar" value="" disabled={ocupado} aria-label={`Renovar el enlace de ${e.destinatario || 'sin destinatario'}`}
                                   onChange={ev => { const d = Number(ev.target.value); if (d) correr(() => renovarEnlaceAction(e.id, d), `Enlace de ${e.destinatario || 'sin destinatario'} renovado por ${d} días. Sigue siendo el mismo enlace.`); }}>
-                                  <option value="">Renovar…</option>
+                                  <option value="">Renovar</option>
                                   {DIAS_RENOVAR.map(d => <option key={d} value={d}>{d} días</option>)}
                                 </select>
                                 <button type="button" className="btn btn-ghost" style={{ color: 'var(--wine)' }} disabled={ocupado}
                                   onClick={() => { if (window.confirm(`¿Revocar el enlace de ${e.destinatario || 'sin destinatario'}? Deja de funcionar de inmediato y no se puede reactivar.`)) correr(() => revocarEnlaceAction(e.id), 'Enlace revocado.'); }}>Revocar</button>
-                              </>
+                              </div>
                             )}
                           </td>
                         </tr>
