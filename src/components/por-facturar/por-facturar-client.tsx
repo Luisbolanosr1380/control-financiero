@@ -267,7 +267,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
 /** 046: «3 · Q1,200 (+1 sin tarifa)» en rojo (+60) o ámbar (30–60); «—» si no hay nada en ese tramo. */
 function CeldaTramo({ c, tramo }: { c: CeldaAntiguedad | undefined; tramo: TramoAntiguedad }) {
   const n = c ? totalCelda(c) : 0;
-  return <td className="num" style={{ whiteSpace: 'nowrap', fontSize: 12.5, color: n ? COLOR_TRAMO[tramo] : undefined, fontWeight: n ? 600 : undefined }} data-tramo={tramo} data-pruebas={n} data-monto={c?.monto ?? 0} title={n && c ? `${n} prueba${n === 1 ? '' : 's'} con ${ETIQUETA_TRAMO[tramo]}${c.sinTarifa ? ` · ${c.sinTarifa} sin tarifa (no suman monto)` : ''}` : undefined}>{n && c ? <>{c.pruebas ? `${c.pruebas} · Q${Math.round(c.monto).toLocaleString('en-US')}` : null}{c.sinTarifa ? <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.85 }}>+{c.sinTarifa} sin tarifa</div> : null}</> : <span className="cell-mute">—</span>}</td>;
+  return <td className="num" style={{ whiteSpace: 'nowrap', fontSize: 12.5, color: n ? COLOR_TRAMO[tramo] : undefined, fontWeight: n ? 600 : undefined }} data-tramo={tramo} data-pruebas={n} data-monto={c?.monto ?? 0} title={n && c ? `${n} prueba${n === 1 ? '' : 's'} con ${ETIQUETA_TRAMO[tramo]}${c.sinTarifa ? ` · ${c.sinTarifa} sin tarifa (no suman monto)` : ''}` : undefined}>{n && c ? <>{c.pruebas ? `${c.pruebas} · Q${Math.round(c.monto).toLocaleString('en-US')}` : null}{c.sinTarifa ? <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.85 }}>{c.pruebas ? '+' : ''}{c.sinTarifa} sin tarifa</div> : null}</> : <span className="cell-mute">—</span>}</td>;
 }
 
 /** 018: empresas marcadas "no se factura" por este flujo, con motivo y botón para revertir (facturar_agenda). */
