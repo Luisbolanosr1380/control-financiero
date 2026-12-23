@@ -72,6 +72,11 @@ const CSS = `
 .wr-top li{display:grid;grid-template-columns:2.2em 1fr auto;gap:10px;align-items:baseline;font-size:clamp(15px,3.2vw,19px);font-weight:800;animation:wr-in .5s both}
 .wr-top li em{font-style:normal;font-size:1.4em;opacity:.6}
 .wr-top li small{font-weight:500;opacity:.85;font-size:inherit}
+.wr-mini{display:flex;align-items:flex-end;gap:8px;height:120px;margin-top:20px;max-width:520px}
+.wr-mini div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
+.wr-mini i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:rgba(255,248,234,.35);transform-origin:bottom;animation:wr-crece .9s cubic-bezier(.2,.8,.2,1) both}
+.wr-mini span{font-size:12px;opacity:.8;text-transform:capitalize}
+.wr-mini-bajo i{background:#ff8a65}.wr-mini-despues i{background:#ffd54f}.wr-mini-actual i{background:repeating-linear-gradient(45deg,#ffd54f 0 6px,rgba(255,213,79,.45) 6px 12px)}
 .wr-split{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:22px}
 .wr-split.wr-dos{grid-template-columns:repeat(2,minmax(0,1fr))}
 .wr-split div{background:rgba(0,0,0,.18);border-radius:14px;padding:14px;font-size:15px}
@@ -154,6 +159,29 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
       {remontada && <div><b>{signo(remontada.pct)}</b>{nombreMes(remontada.mes)} se recuperó después de {nombreMes(remontada.mes - 1)}</div>}
     </div>
   </> });
+  const rec = d.recuperacion;
+  if (rec) {
+    const rango = (a: number, b: number) => a === b ? nombreMes(a) : `${a + 1 === b ? '' : 'de '}${nombreMes(a)} ${a + 1 === b ? 'y' : 'a'} ${nombreMes(b)}`;
+    const barras = [
+      ...(rec.antes ? Array.from({ length: rec.antes.hasta - rec.antes.desde + 1 }, (_, i) => ({ mes: rec.antes!.desde + i, tipo: 'antes' })) : []),
+      { mes: rec.mesBajo, tipo: 'bajo' },
+      ...Array.from({ length: rec.despues.hasta - rec.despues.desde + 1 }, (_, i) => ({ mes: rec.despues.desde + i, tipo: 'despues' })),
+      ...(rec.mesActual ? [{ mes: rec.mesActual.mes, tipo: 'actual' }] : []),
+    ];
+    const tope = Math.max(...barras.map(b => d.meses[b.mes - 1] ?? 0), 1);
+    const vsAntes = rec.antes && rec.pctVsAntes !== null
+      ? (rec.pctVsAntes >= 3 ? <> y <b>{rec.pctVsAntes}% más</b> que {rango(rec.antes.desde, rec.antes.hasta)}</>
+        : rec.pctVsAntes <= -3 ? <>; todavía <b>{Math.abs(rec.pctVsAntes)}% abajo</b> de {rango(rec.antes.desde, rec.antes.hasta)} ({Q(rec.antes.promedio)} al mes)</>
+        : <>: ya estamos al nivel de {rango(rec.antes.desde, rec.antes.hasta)} ({Q(rec.antes.promedio)} al mes)</>)
+      : null;
+    p.push({ fondo: '#0e5a73', deco: 'remontada', contenido: <>
+      <div className="wr-k">Después de {nombreMes(rec.mesBajo)}</div>
+      <h2 className="wr-h2">{rec.pctVsBajo > 0 ? 'Nos levantamos' : `Seguimos empujando después de ${nombreMes(rec.mesBajo)}`}</h2>
+      {rec.pctVsBajo > 0 && <div className="wr-big">{signo(rec.pctVsBajo)}</div>}
+      <p className="wr-t">{nombreMes(rec.mesBajo, true)} fue el mes más difícil ({Q(rec.montoBajo)}). {rango(rec.despues.desde, rec.despues.hasta).replace(/^./, c => c.toUpperCase())} promediamos <b>{Q(rec.despues.promedio)}</b> al mes{vsAntes}.{rec.mesActual ? <> {nombreMes(rec.mesActual.mes, true)} ya va en <b>{Q(rec.mesActual.monto)}</b> y todavía no termina.</> : null}</p>
+      <div className="wr-mini" aria-hidden="true">{barras.map(b => <div key={b.mes} className={`wr-mini-${b.tipo}`}><i style={{ height: `${Math.max(6, Math.round((d.meses[b.mes - 1] ?? 0) / tope * 100))}%` }} /><span>{nombreMes(b.mes).slice(0, 3)}</span></div>)}</div>
+    </> });
+  }
   if (d.servicios.estrella) p.push({ fondo: '#0b2a4a', deco: 'servicio', contenido: <>
     <div className="wr-k">El servicio estrella</div>
     <h1 className="wr-h1">{d.servicios.estrella.nombre}</h1>

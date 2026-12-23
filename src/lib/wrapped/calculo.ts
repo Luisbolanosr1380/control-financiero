@@ -51,6 +51,18 @@ export interface WrappedDatos {
   clientes: { distintos: number; top: ClienteTop[] };
   /** monto sin IVA de la factura más grande */ facturaMayor: number;
   /** expedientes distintos evaluados */ personas: number;
+  /**
+   * Después del mes más flojo: promedio de los meses terminados que vinieron después, contra ese mes y contra los
+   * mismos meses de antes. null si el mes más flojo no tiene al menos 2 meses terminados después. Opcional: las fotos
+   * guardadas antes no lo traen.
+   */
+  recuperacion?: {
+    mesBajo: number; montoBajo: number;
+    despues: { desde: number; hasta: number; promedio: number };
+    antes: { desde: number; hasta: number; promedio: number } | null;
+    /** % entero contra el mes bajo y contra los meses de antes */ pctVsBajo: number; pctVsAntes: number | null;
+    /** el mes en curso, si todavía no terminó: lo que lleva */ mesActual: MesMonto | null;
+  } | null;
   /** null si el año anterior está incompleto en el sistema */
   comparacion: { anioAnterior: number; /** % entero, puede ser negativo */ pct: number; /** true: se comparó hasta la misma fecha del año anterior */ mismoPeriodo: boolean } | null;
 }
@@ -120,6 +132,33 @@ export function anioAnteriorCompleto(facturasAnterior: readonly FilaFactura[], h
   return true;
 }
 
+/**
+ * Empresas del grupo (Golden Talent, HIT, Polygraphy): lo facturado entre ellas no es venta del año y no entra al
+ * Wrapped. Se reconoce por el nombre de la ficha del cliente.
+ */
+export function esEmpresaDelGrupo(nombre: string | null | undefined): boolean {
+  const n = String(nombre ?? '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(HIT|HIGH IMPACT TALENT|GOLDEN TALENT|POLYGRAPHY)( |$)/.test(n);
+}
+
+export function calcularRecuperacion(meses: readonly number[], terminados: readonly MesMonto[], peorMes: MesMonto | null, mesCorte: number, mesCorteTerminado: boolean): WrappedDatos['recuperacion'] {
+  if (!peorMes || peorMes.monto <= 0) return null;
+  const despues = terminados.filter(m => m.mes > peorMes.mes);
+  if (despues.length < 2) return null;
+  const prom = (xs: readonly MesMonto[]) => r2(xs.reduce((s, m) => s + m.monto, 0) / xs.length);
+  const pDespues = prom(despues);
+  const antesMeses = terminados.filter(m => m.mes < peorMes.mes).slice(-despues.length);
+  const antes = antesMeses.length === despues.length ? { desde: antesMeses[0].mes, hasta: antesMeses[antesMeses.length - 1].mes, promedio: prom(antesMeses) } : null;
+  return {
+    mesBajo: peorMes.mes, montoBajo: peorMes.monto,
+    despues: { desde: despues[0].mes, hasta: despues[despues.length - 1].mes, promedio: pDespues },
+    antes,
+    pctVsBajo: Math.round((pDespues - peorMes.monto) / peorMes.monto * 100),
+    pctVsAntes: antes && antes.promedio > 0 ? Math.round((pDespues - antes.promedio) / antes.promedio * 100) : null,
+    mesActual: !mesCorteTerminado && mesCorte > peorMes.mes ? { mes: mesCorte, monto: r2(meses[mesCorte - 1] ?? 0) } : null,
+  };
+}
+
 export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-MM-DD de hoy en Guatemala */ hoy: string; empresa: string }): WrappedDatos {
   const { anio } = p;
   const anioHoy = Number(p.hoy.slice(0, 4));
@@ -128,7 +167,8 @@ export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-M
   const mesCorte = mesDe(corte);
   const mesCorteTerminado = !enCurso || Number(corte.slice(8, 10)) === ultimoDia(anio, mesCorte);
 
-  const facturas = base.facturas.filter(f => f.fecha.slice(0, 4) === String(anio) && f.fecha.slice(0, 10) <= corte);
+  const delGrupo = (f: FilaFactura) => !!f.clienteId && esEmpresaDelGrupo(base.clientes[f.clienteId]?.nombre);
+  const facturas = base.facturas.filter(f => f.fecha.slice(0, 4) === String(anio) && f.fecha.slice(0, 10) <= corte && !delGrupo(f));
   const sinIva = r2(facturas.reduce((s, f) => s + num(f.subtotal), 0));
   const conIva = r2(facturas.reduce((s, f) => s + num(f.total), 0));
 
@@ -184,7 +224,7 @@ export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-M
 
   // comparación con el año anterior: solo si está completo en el sistema; un año en curso se compara a la misma fecha
   const corteAnterior = `${anio - 1}${corte.slice(4)}`;
-  const anteriores = base.facturasAnterior.filter(f => f.fecha.slice(0, 4) === String(anio - 1));
+  const anteriores = base.facturasAnterior.filter(f => f.fecha.slice(0, 4) === String(anio - 1) && !delGrupo(f));
   const anterioresPeriodo = enCurso ? anteriores.filter(f => f.fecha.slice(0, 10) <= corteAnterior) : anteriores;
   const sinIvaAnterior = anterioresPeriodo.reduce((s, f) => s + num(f.subtotal), 0);
   const comparacion = sinIva > 0 && sinIvaAnterior > 0 && anioAnteriorCompleto(anteriores, enCurso ? mesCorte : 12)
@@ -203,6 +243,7 @@ export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-M
     clientes: { distintos: fichas.size, top },
     facturaMayor: r2(Math.max(0, ...[...porFactura.values()].map(x => x.subtotal))),
     personas: new Set(base.evaluaciones.map(e => e.expedienteId)).size,
+    recuperacion: calcularRecuperacion(meses, terminados, peorMes, mesCorte, mesCorteTerminado),
     comparacion,
   };
 }
