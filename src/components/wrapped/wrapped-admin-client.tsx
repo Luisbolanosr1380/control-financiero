@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { Q, entero, fechaLarga, type CierreWrapped, type WrappedDatos } from '@/lib/wrapped/calculo';
 import { DIAS_AVISO_VENCE, DIAS_POR_DEFECTO, DIAS_RENOVAR, estadoEnlace, leerDestinatarios, porVencer, textoVence, type EnlaceWrapped } from '@/lib/wrapped/enlaces';
 import { formatearFechaCompacta, formatearFechaLarga } from '@/lib/utils/fechas';
-import { cerrarAnioAction, compartirWrappedAction, guardarCierreAction, renovarEnlaceAction, revocarEnlaceAction } from '@/app/(app)/admin/wrapped/actions';
+import { cerrarAnioAction, compartirWrappedAction, guardarCierreAction, reemplazarEnlaceAction, renovarEnlaceAction, revocarEnlaceAction, verEnlaceAction } from '@/app/(app)/admin/wrapped/actions';
 import type { EnlaceCreado } from '@/lib/db/wrapped';
 import { WrappedPlayer } from './wrapped-player';
 
@@ -40,6 +40,8 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
   const [conCorreo, setConCorreo] = useState(correoListo);
   const [mensaje, setMensaje] = useState('');
   const [creados, setCreados] = useState<EnlaceCreado[]>([]);
+  /** 051: enlace ya generado que se volvió a mostrar («Copiar enlace») o el nuevo de «Nuevo enlace» */
+  const [mostrado, setMostrado] = useState<{ destinatario: string; url: string; nuevo: boolean } | null>(null);
 
   const ahora = Date.now();
   const vencen = useMemo(() => enlaces.filter(e => porVencer(e, ahora)), [enlaces, ahora]);
@@ -65,6 +67,12 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
     () => compartirWrappedAction(anio, { destinatarios: textoDestinatarios, dias, mostrarClientes, enviarCorreo: conCorreo, mensaje }),
     r => { const nuevos = (r as { enlaces?: EnlaceCreado[] }).enlaces ?? []; setCreados(nuevos); setElegidos([]); setAMano(''); toast.success(nuevos.length === 1 ? 'Enlace generado.' : `${nuevos.length} enlaces generados, uno por persona.`); },
   );
+
+  const verEnlace = (e: EnlaceWrapped) => correr(() => verEnlaceAction(e.id), r => setMostrado({ destinatario: e.destinatario || 'Sin destinatario', url: (r as { url?: string }).url ?? '', nuevo: false }));
+  const nuevoEnlace = (e: EnlaceWrapped) => {
+    if (!window.confirm(`¿Generar un enlace nuevo para ${e.destinatario || 'sin destinatario'}? El anterior deja de funcionar: si ya se lo mandaste, mandale el nuevo.`)) return;
+    correr(() => reemplazarEnlaceAction(e.id), r => { const n = (r as { enlace?: EnlaceCreado }).enlace; if (n) { setMostrado({ destinatario: n.destinatario || 'Sin destinatario', url: n.url, nuevo: true }); toast.success('Enlace nuevo generado; el anterior quedó revocado.'); } });
+  };
 
   return (
     <div className="page page-narrow">
@@ -155,7 +163,7 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
           </button>
           {creados.length > 0 && (
             <div style={{ marginTop: 14 }} aria-live="polite">
-              <p style={{ fontSize: 12, color: 'var(--ink-3)', marginBottom: 6 }}>Copialos ahora: por seguridad, el enlace completo no se guarda y no se vuelve a mostrar.</p>
+              <p style={{ fontSize: 12, color: 'var(--ink-3)', marginBottom: 6 }}>Si lo perdés, lo podés volver a copiar desde «Enlaces del {anio}», más abajo.</p>
               {creados.map(c => (
                 <div key={c.url} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 8, alignItems: 'center', padding: '8px 0', borderTop: '1px solid var(--line)' }}>
                   <div style={{ minWidth: 0 }}>
@@ -187,6 +195,16 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
       {migracion && (
         <div className="card card-pad">
           <div className="card-title-sans" style={{ marginBottom: 10 }}>Enlaces del {anio}</div>
+          {mostrado && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto', gap: 8, alignItems: 'end', padding: '10px 12px', marginBottom: 12, background: 'var(--bg-2)', borderRadius: 8 }} aria-live="polite">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{mostrado.nuevo ? 'Enlace nuevo de ' : 'Enlace de '}{mostrado.destinatario}</div>
+                <input className="input" readOnly value={mostrado.url} onFocus={ev => ev.currentTarget.select()} aria-label={`Enlace de ${mostrado.destinatario}`} style={{ fontSize: 12, marginTop: 4 }} />
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => copiar(mostrado.url, `Enlace de ${mostrado.destinatario} copiado.`)}>Copiar</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setMostrado(null)} aria-label="Ocultar el enlace">Ocultar</button>
+            </div>
+          )}
           {enlaces.length === 0
             ? <p style={{ fontSize: 13, color: 'var(--ink-3)' }}>Todavía no se compartió este Wrapped. Con «Compartir» se genera un enlace por persona.</p>
             : (
@@ -216,6 +234,9 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
                           <td style={{ padding: '8px 0 8px 8px', whiteSpace: 'nowrap', textAlign: 'right' }}>
                             {estado !== 'revocado' && (
                               <>
+                                {e.recuperable
+                                  ? <button type="button" className="btn btn-secondary" style={{ marginRight: 6 }} disabled={ocupado} onClick={() => verEnlace(e)}>Copiar enlace</button>
+                                  : <button type="button" className="btn btn-secondary" style={{ marginRight: 6 }} disabled={ocupado} title="Este enlace se generó antes de que el sistema pudiera guardarlo: se reemplaza por uno nuevo y el anterior se revoca." onClick={() => nuevoEnlace(e)}>Nuevo enlace</button>}
                                 <select className="input" style={{ width: 'auto', fontSize: 12, padding: '4px 6px', marginRight: 6 }} value="" disabled={ocupado} aria-label={`Renovar el enlace de ${e.destinatario || 'sin destinatario'}`}
                                   onChange={ev => { const d = Number(ev.target.value); if (d) correr(() => renovarEnlaceAction(e.id, d), `Enlace de ${e.destinatario || 'sin destinatario'} renovado por ${d} días. Sigue siendo el mismo enlace.`); }}>
                                   <option value="">Renovar…</option>

@@ -10,11 +10,12 @@
  * red) y a la página pública nunca sale un ID interno, un NIT ni un número de factura.
  */
 import 'server-only';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { supabase } from '@/lib/supabase/client';
 import { empresaConfig } from '@/lib/config/empresa';
 import { esLineaInactiva } from '@/lib/facturacion-agenda/estado-factura';
 import { obtenerFechaHoyGuatemala } from '@/lib/utils/fechas';
-import { generarToken, hashIp, hashToken, tokenValido } from '@/lib/detalle-link/token';
+import { generarToken, hashIp, hashToken, igualSeguro, secretoLink, tokenValido } from '@/lib/detalle-link/token';
 import { clasificarUserAgent } from '@/lib/detalle-link/aperturas';
 import { configCorreo, enviarCorreo } from '@/lib/correo/resend';
 import { calcularWrapped, cierrePorDefecto, esWrappedDatos, paraPublico, type BaseWrapped, type CierreWrapped, type FilaCobro, type FilaEvaluacion, type FilaFactura, type WrappedDatos } from '@/lib/wrapped/calculo';
@@ -143,19 +144,56 @@ export async function getWrappedParaVer(anio: number): Promise<{ datos: WrappedD
 }
 
 // ── Enlaces ──────────────────────────────────────────────────────────────────────────────────────
+/** 051: clave AES-256 propia del Wrapped, derivada de DETALLE_LINK_SECRET. null si el secreto no está configurado. */
+function claveCifrado(): Buffer | null {
+  const sec = secretoLink();
+  return sec.length >= 16 ? createHash('sha256').update(`wrapped-link|${sec}`, 'utf8').digest() : null;
+}
+/** Token → «v1.iv.tag.cifrado» (base64url). null sin secreto: el enlace igual funciona, solo no se puede volver a copiar. */
+export function cifrarToken(token: string): string | null {
+  const k = claveCifrado(); if (!k) return null;
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', k, iv);
+  const ct = Buffer.concat([c.update(token, 'utf8'), c.final()]);
+  return ['v1', iv.toString('base64url'), c.getAuthTag().toString('base64url'), ct.toString('base64url')].join('.');
+}
+export function descifrarToken(v: string): string | null {
+  const k = claveCifrado(); const p = v.split('.');
+  if (!k || p.length !== 4 || p[0] !== 'v1') return null;
+  try {
+    const d = createDecipheriv('aes-256-gcm', k, Buffer.from(p[1], 'base64url'));
+    d.setAuthTag(Buffer.from(p[2], 'base64url'));
+    return Buffer.concat([d.update(Buffer.from(p[3], 'base64url')), d.final()]).toString('utf8');
+  } catch { return null; }
+}
+
+/** Inserta un enlace (hash + token cifrado). Si falta la 051, lo inserta sin el cifrado. */
+async function insertarEnlace(sb: NonNullable<ReturnType<typeof supabase>>, fila: Row, token: string) {
+  const conCifrado = { ...fila, token_hash: hashToken(token), token_cifrado: cifrarToken(token) };
+  const r = await sb.from('wrapped_link').insert(conCifrado);
+  if (r.error && /token_cifrado/.test(r.error.message)) return sb.from('wrapped_link').insert({ ...fila, token_hash: hashToken(token) });
+  return r;
+}
+
 export const urlWrapped = (baseUrl: string, token: string) => `${baseUrl.replace(/\/$/, '')}/wrapped/${token}`;
 
 const aEnlace = (r: Row, aperturas: number, ultima: string | null): EnlaceWrapped => ({
   id: txt(r.id), anio: Number(r.anio), destinatario: txt(r.destinatario), mostrarClientes: r.mostrar_clientes === true, creadoPor: txt(r.creado_por), creadoEn: txt(r.creado_en),
   venceEn: txt(r.vence_en), renovadoEn: r.renovado_en ? txt(r.renovado_en) : null, revocadoEn: r.revocado_en ? txt(r.revocado_en) : null, aperturas, ultimaApertura: ultima,
+  recuperable: typeof r.token_cifrado === 'string' && r.token_cifrado.length > 0, // el cifrado NUNCA sale de acá
 });
 
 /** Enlaces de un año con cuántas veces se abrió cada uno y la última apertura. `migracion: false` si falta la 050. */
 export async function listarEnlaces(anio: number): Promise<{ enlaces: EnlaceWrapped[]; migracion: boolean }> {
   const sb = supabase(); if (!sb) return { enlaces: [], migracion: false };
-  const { data, error } = await sb.from('wrapped_link').select('id, anio, destinatario, mostrar_clientes, creado_por, creado_en, vence_en, renovado_en, revocado_en').eq('anio', anio).eq('empresa', slug()).order('creado_en', { ascending: false }).limit(500);
-  if (error) return { enlaces: [], migracion: !sinTabla(error.message) };
-  const filas = (data ?? []) as Row[];
+  const { data, error } = await sb.from('wrapped_link').select('id, anio, destinatario, mostrar_clientes, creado_por, creado_en, vence_en, renovado_en, revocado_en, token_cifrado').eq('anio', anio).eq('empresa', slug()).order('creado_en', { ascending: false }).limit(500);
+  let filas = (data ?? []) as Row[];
+  if (error) {
+    // sin la 051 la columna token_cifrado no existe: se listan igual, ninguno recuperable
+    if (!/token_cifrado/.test(error.message)) return { enlaces: [], migracion: !sinTabla(error.message) };
+    const r2 = await sb.from('wrapped_link').select('id, anio, destinatario, mostrar_clientes, creado_por, creado_en, vence_en, renovado_en, revocado_en').eq('anio', anio).eq('empresa', slug()).order('creado_en', { ascending: false }).limit(500);
+    if (r2.error) return { enlaces: [], migracion: !sinTabla(r2.error.message) };
+    filas = (r2.data ?? []) as Row[];
+  }
   const n = new Map<string, number>(), ultima = new Map<string, string>();
   if (filas.length) {
     const ids = filas.map(f => txt(f.id));
@@ -169,7 +207,7 @@ export interface EnlaceCreado { destinatario: string; /** el enlace con el token
 
 /**
  * «Compartir»: crea UN enlace por destinatario y, si se pidió, le manda el suyo por correo a cada uno que tenga
- * dirección. El token en claro vuelve una sola vez en `url`; en la base queda solo su sha256.
+ * dirección. En la base queda el sha256 del token (para abrirlo) y, desde la 051, el token cifrado (para «Copiar enlace»).
  */
 export async function crearEnlaces(anio: number, actor: { email: string; nombre: string }, input: { destinatarios: DestinatarioWrapped[]; dias?: number; mostrarClientes: boolean; baseUrl: string; enviarCorreo?: boolean; mensaje?: string; ip?: string | null }): Promise<ResultadoWrapped<{ enlaces: EnlaceCreado[] }>> {
   const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
@@ -181,7 +219,7 @@ export async function crearEnlaces(anio: number, actor: { email: string; nombre:
   const enlaces: EnlaceCreado[] = [];
   for (const d of destinatarios) {
     const token = generarToken();
-    const { error } = await sb.from('wrapped_link').insert({ token_hash: hashToken(token), anio, empresa: emp.slug, vence_en: venceEn, mostrar_clientes: input.mostrarClientes === true, destinatario: d.etiqueta.trim().slice(0, 160), creado_por: actor.email, creador_ip_hash: hashIp(input.ip) });
+    const { error } = await insertarEnlace(sb, { anio, empresa: emp.slug, vence_en: venceEn, mostrar_clientes: input.mostrarClientes === true, destinatario: d.etiqueta.trim().slice(0, 160), creado_por: actor.email, creador_ip_hash: hashIp(input.ip) }, token);
     if (error) return enlaces.length ? { ok: true, enlaces } : fallo(error.message);
     const url = urlWrapped(input.baseUrl, token);
     let correo: EnlaceCreado['correo'] = 'no_enviado', detalleCorreo = '';
@@ -210,6 +248,39 @@ export async function renovarEnlace(id: string, dias: number, actor: string): Pr
   const venceEn = vencimientoRenovado(txt((data as Row).vence_en), dias);
   const { error: e2 } = await sb.from('wrapped_link').update({ vence_en: venceEn, renovado_en: new Date().toISOString(), renovado_por: actor }).eq('id', id).is('revocado_en', null);
   return e2 ? fallo(e2.message) : { ok: true, venceEn };
+}
+
+/** 051: «Copiar enlace» de uno ya generado. Solo si se guardó cifrado y no está revocado; comprueba que el token descifrado sea el del hash. */
+export async function verEnlace(id: string, baseUrl: string): Promise<ResultadoWrapped<{ url: string }>> {
+  const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
+  const { data, error } = await sb.from('wrapped_link').select('token_hash, token_cifrado, revocado_en').eq('id', id).eq('empresa', slug()).maybeSingle();
+  if (error) return /token_cifrado/.test(error.message) ? { ok: false, error: 'Falta aplicar la migración 051 en esta base.' } : fallo(error.message);
+  if (!data) return { ok: false, error: 'El enlace no existe.' };
+  const r = data as Row;
+  if (r.revocado_en) return { ok: false, error: 'Este enlace está revocado.' };
+  const token = typeof r.token_cifrado === 'string' ? descifrarToken(r.token_cifrado) : null;
+  if (!token || !igualSeguro(hashToken(token), txt(r.token_hash))) return { ok: false, error: 'Este enlace se generó antes de poder guardarse: no se puede volver a mostrar. Usá «Nuevo enlace».' };
+  return { ok: true, url: urlWrapped(baseUrl, token) };
+}
+
+/**
+ * 051: «Nuevo enlace» para la misma persona: crea uno nuevo (mismo destinatario, mismo interruptor de nombres y el
+ * mismo vencimiento, o 30 días si ya venció) y revoca el anterior. Sirve para los enlaces que no se pueden recuperar.
+ */
+export async function reemplazarEnlace(id: string, actor: string, baseUrl: string, ip?: string | null): Promise<ResultadoWrapped<{ enlace: EnlaceCreado }>> {
+  const sb = supabase(); if (!sb) return { ok: false, error: 'Supabase no está configurado.' };
+  const { data, error } = await sb.from('wrapped_link').select('anio, empresa, destinatario, mostrar_clientes, vence_en, revocado_en').eq('id', id).eq('empresa', slug()).maybeSingle();
+  if (error) return fallo(error.message);
+  if (!data) return { ok: false, error: 'El enlace no existe.' };
+  const o = data as Row;
+  if (o.revocado_en) return { ok: false, error: 'Este enlace ya está revocado: generá uno nuevo con «Compartir».' };
+  const venceEn = Date.parse(txt(o.vence_en)) > Date.now() ? txt(o.vence_en) : new Date(Date.now() + diasValidos(undefined) * 86_400_000).toISOString();
+  const token = generarToken();
+  const ins = await insertarEnlace(sb, { anio: Number(o.anio), empresa: txt(o.empresa), vence_en: venceEn, mostrar_clientes: o.mostrar_clientes === true, destinatario: txt(o.destinatario), creado_por: actor, creador_ip_hash: hashIp(ip) }, token);
+  if (ins.error) return fallo(ins.error.message);
+  const rv = await revocarEnlace(id, actor);
+  if (!rv.ok) return { ok: false, error: `Se creó el enlace nuevo pero no se pudo revocar el anterior (${rv.error}): revocalo a mano.` };
+  return { ok: true, enlace: { destinatario: txt(o.destinatario), url: urlWrapped(baseUrl, token), venceEn, correo: 'no_enviado', detalleCorreo: '' } };
 }
 
 export async function revocarEnlace(id: string, actor: string): Promise<ResultadoWrapped> {

@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { autorizar } from '@/lib/auth/guard';
-import { cerrarAnio, crearEnlaces, guardarCierre, renovarEnlace, revocarEnlace, type EnlaceCreado, type ResultadoWrapped } from '@/lib/db/wrapped';
+import { cerrarAnio, crearEnlaces, guardarCierre, reemplazarEnlace, renovarEnlace, revocarEnlace, verEnlace, type EnlaceCreado, type ResultadoWrapped } from '@/lib/db/wrapped';
 import { DIAS_RENOVAR, leerDestinatarios } from '@/lib/wrapped/enlaces';
 
 const anioValido = (a: unknown): a is number => Number.isInteger(a) && (a as number) >= 2000 && (a as number) <= 2100;
@@ -74,6 +74,26 @@ export async function revocarEnlaceAction(id: string): Promise<ResultadoWrapped>
   if (!permiso.ok) return { ok: false, error: permiso.error };
   if (!UUID.test(String(id))) return { ok: false, error: 'El enlace no existe.' };
   const r = await revocarEnlace(id, permiso.email);
+  if (r.ok) revalidatePath('/admin/wrapped');
+  return r;
+}
+
+/** 051: «Copiar enlace» de uno ya generado (solo si se guardó cifrado). */
+export async function verEnlaceAction(id: string): Promise<ResultadoWrapped<{ url: string }>> {
+  const permiso = await autorizar('ver_meta');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  if (!UUID.test(String(id))) return { ok: false, error: 'El enlace no existe.' };
+  return verEnlace(id, await baseUrlPublica());
+}
+
+/** 051: «Nuevo enlace» para la misma persona: crea uno y revoca el anterior. */
+export async function reemplazarEnlaceAction(id: string): Promise<ResultadoWrapped<{ enlace: EnlaceCreado }>> {
+  const permiso = await autorizar('ver_meta');
+  if (!permiso.ok) return { ok: false, error: permiso.error };
+  if (!UUID.test(String(id))) return { ok: false, error: 'El enlace no existe.' };
+  const h = await headers();
+  const ip = (h.get('x-forwarded-for') ?? '').split(',')[0].trim() || h.get('x-real-ip') || null;
+  const r = await reemplazarEnlace(id, permiso.email, await baseUrlPublica(), ip);
   if (r.ok) revalidatePath('/admin/wrapped');
   return r;
 }
