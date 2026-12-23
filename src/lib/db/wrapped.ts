@@ -46,26 +46,31 @@ export async function leerBaseWrapped(anio: number): Promise<BaseWrapped> {
   const sb = supabase();
   if (!sb) return { facturas: [], facturasAnterior: [], cobros: [], evaluaciones: [], clientes: {} };
   const desde = `${anio}-01-01`, hasta = `${anio + 1}-01-01`, desdeAnterior = `${anio - 1}-01-01`;
-  const [fact, cob, evals, cli] = await Promise.all([
+  const [fact, cob, evals, cli, meta] = await Promise.all([
     leerTodo('facturas_clientes', () => sb.from('facturas_clientes').select('id, no_factura, fecha_emision, cliente_id, subtotal, total, estado').gte('fecha_emision', desdeAnterior).lt('fecha_emision', hasta).order('id', POR_ID)),
-    leerTodo('cobros_clientes', () => sb.from('cobros_clientes').select('id, fecha_cobro, monto_cobro_gtq, monto_cobrado, fecha_anulacion, estado_cobro').gte('fecha_cobro', desde).lt('fecha_cobro', hasta).order('id', POR_ID)),
+    leerTodo('cobros_clientes', () => sb.from('cobros_clientes').select('id, factura_id, fecha_cobro, monto_cobro_gtq, monto_cobrado, fecha_anulacion, estado_cobro').gte('fecha_cobro', desde).lt('fecha_cobro', hasta).order('id', POR_ID)),
     leerTodo('facturacion_componente', () => sb.from('facturacion_componente').select('id, servicio, expediente_id, facturacion_expediente!inner(fecha_ingreso, eliminado)').eq('situacion', 'cobra')
       .gte('facturacion_expediente.fecha_ingreso', desde).lt('facturacion_expediente.fecha_ingreso', hasta).eq('facturacion_expediente.eliminado', false).order('id', POR_ID))
       .catch(e => { if (sinTabla(e instanceof Error ? e.message : String(e))) return [] as Row[]; throw e; }),   // una base sin la Agenda no tiene evaluaciones
     leerTodo('clientes', () => sb.from('clientes').select('id, nombre_comercial, nombre_empresa, razon_social, nit').order('id', POR_ID)),
+    // la meta vigente de Meta › Panorama (la del mes más reciente); sin la tabla, el Wrapped sale sin la historia de la meta
+    sb.from('meta_mensual').select('mes, monto_sin_iva').order('mes', { ascending: false }).limit(1).maybeSingle()
+      .then(({ data, error }) => { if (error && !sinTabla(error.message)) throw new Error(`supabase meta_mensual: ${error.message}`); return data ? { monto: Number((data as Row).monto_sin_iva ?? 0), mes: txt((data as Row).mes).slice(0, 10) } : null; }),
   ]);
   const facturas: FilaFactura[] = [], facturasAnterior: FilaFactura[] = [];
+  const fechaFactura = new Map<string, string>();
   for (const f of fact) {
+    if (f.fecha_emision) fechaFactura.set(txt(f.id), txt(f.fecha_emision).slice(0, 10));
     if (esLineaInactiva(f.estado) || !f.fecha_emision) continue;
     const fila: FilaFactura = { noFactura: txt(f.no_factura).trim(), fecha: txt(f.fecha_emision).slice(0, 10), clienteId: f.cliente_id ? txt(f.cliente_id) : null, subtotal: Number(f.subtotal ?? 0), total: Number(f.total ?? 0) };
     (fila.fecha >= desde ? facturas : facturasAnterior).push(fila);
   }
   const cobros: FilaCobro[] = cob.filter(c => !c.fecha_anulacion && !/^anulad/i.test(txt(c.estado_cobro).trim()) && c.fecha_cobro)
-    .map(c => ({ fecha: txt(c.fecha_cobro).slice(0, 10), monto: Number(c.monto_cobro_gtq ?? c.monto_cobrado ?? 0) }));
+    .map(c => ({ fecha: txt(c.fecha_cobro).slice(0, 10), monto: Number(c.monto_cobro_gtq ?? c.monto_cobrado ?? 0), fechaFactura: c.factura_id ? fechaFactura.get(txt(c.factura_id)) ?? null : null }));
   const evaluaciones: FilaEvaluacion[] = evals.map(e => ({ servicio: txt(e.servicio), expedienteId: txt(e.expediente_id) }));
   const clientes: BaseWrapped['clientes'] = {};
   for (const c of cli) clientes[txt(c.id)] = { nombre: txt(c.nombre_comercial).trim() || txt(c.nombre_empresa).trim() || txt(c.razon_social).trim(), nit: txt(c.nit) };
-  return { facturas, facturasAnterior, cobros, evaluaciones, clientes };
+  return { facturas, facturasAnterior, cobros, evaluaciones, clientes, meta };
 }
 
 /**
