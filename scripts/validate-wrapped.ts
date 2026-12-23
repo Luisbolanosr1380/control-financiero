@@ -8,7 +8,7 @@
  *     por vencer, renovar, destinatarios) y el correo.
  *  C. `local`: la cadena de migraciones 001 → 050 en un Postgres EN MEMORIA y el ciclo del enlace en SQL
  *     (vigente, apertura única por red y dispositivo, vencido, renovado, revocado).
- *  D. `hit`: siembra facturas de 2 años (1990 y 1991: años que ninguna base usa) con clientes ficticios y comprueba las
+ *  D. `hit`: siembra facturas de 2 años (2001 y 2002: años que ninguna base usa) con clientes ficticios y comprueba las
  *     cifras por la capa de la app, el mensaje de cierre, la foto, y que el enlace vence, se renueva, se revoca y que
  *     sin token no se ve nada. Si HIT no tiene la 050, lo que la necesita queda en pausa (⏸) y lo dice.
  *  E. `golden`: SOLO LECTURA. Las cifras de 2026 al 22-dic-2026 contra las del Wrapped hecho a mano, que llegan por
@@ -47,16 +47,16 @@ const rd = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');
 type Row = Record<string, unknown>;
 
 /* ───────────── La siembra: una sola definición para la unidad (B) y para HIT (D) ───────────── */
-const PRE = 'WRP-', ANT = 1990, ANIO = 1991, HOY = '2026-12-22';
+const PRE = 'WRP-', ANT = 2001, ANIO = 2002, HOY = '2026-12-22';   // años que ninguna base usa y que la 050 acepta (2000 a 2100)
 const CL = { A: { nombre: 'WRP CLIENTE A', nit: '9999-0050-K' }, A2: { nombre: 'WRP CLIENTE A SUCURSAL', nit: '99990050K' }, B: { nombre: 'WRP CLIENTE B', nit: '99990051K' } } as const;
 type ClaveCl = keyof typeof CL;
 interface FSeed { nf: string; fecha: string; cl: ClaveCl; sub: number; estado: string }
 const F = (nf: string, fecha: string, cl: ClaveCl, sub: number, estado = 'EMITIDA'): FSeed => ({ nf: PRE + nf, fecha, cl, sub, estado });
 const FACTURAS: FSeed[] = [
-  // 1990: completo, 1,000 por mes (12,000) + una anulada que no cuenta
-  ...Array.from({ length: 12 }, (_, i) => F(`90-${String(i + 1).padStart(2, '0')}`, `${ANT}-${String(i + 1).padStart(2, '0')}-15`, 'B', 1000, 'COBRADO ')),
-  F('90-AN', `${ANT}-06-20`, 'B', 5000, 'ANULADO'),
-  // 1991: ene 1,000 · feb 1,500 (UNA factura en DOS filas: dos centros de costo) · mar 1,600 · abr 800 · may 2,000 (dos facturas
+  // año anterior: completo, 1,000 por mes (12,000) + una anulada que no cuenta
+  ...Array.from({ length: 12 }, (_, i) => F(`A-${String(i + 1).padStart(2, '0')}`, `${ANT}-${String(i + 1).padStart(2, '0')}-15`, 'B', 1000, 'COBRADO ')),
+  F('A-AN', `${ANT}-06-20`, 'B', 5000, 'ANULADO'),
+  // año sembrado: ene 1,000 · feb 1,500 (UNA factura en DOS filas: dos centros de costo) · mar 1,600 · abr 800 · may 2,000 (dos facturas
   // el mismo día) · jun 1,000 · jul 1,900 · ago a dic 1,000 = 14,800 en 13 facturas
   F('91-01', `${ANIO}-01-10`, 'A', 1000), F('91-02', `${ANIO}-02-10`, 'A', 900), F('91-02', `${ANIO}-02-10`, 'A', 600, 'COBRADO PARCIAL '),
   F('91-03', `${ANIO}-03-10`, 'A2', 1600), F('91-04', `${ANIO}-04-10`, 'B', 800),
