@@ -171,29 +171,56 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
   return p;
 }
 
-/* ── Música original, generada en el navegador (misma pieza que el Wrapped 2026 hecho a mano) ── */
+/* ── Música original, generada en el navegador: house / techno a 128 BPM (misma pieza que el Wrapped 2026 hecho a mano) ──
+   Cada 4 frases: intro con filtro que se abre · dos vueltas completas · subida con ruido y redoble (el bombo se corta) · drop. */
 const NOTA = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
-const PROGRESION = [[60, 64, 67], [67, 71, 74], [69, 72, 76], [65, 69, 72]];
-function tono(ac: AudioContext, f: number, t: number, d: number, tipo: OscillatorType, g: number) {
-  const o = ac.createOscillator(), v = ac.createGain();
-  o.type = tipo; o.frequency.value = f; v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(g, t + .02); v.gain.exponentialRampToValueAtTime(.0001, t + d);
-  o.connect(v).connect(ac.destination); o.start(t); o.stop(t + d + .05);
-}
-function bombo(ac: AudioContext, t: number) {
-  const o = ac.createOscillator(), v = ac.createGain();
-  o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + .25); v.gain.setValueAtTime(.5, t); v.gain.exponentialRampToValueAtTime(.001, t + .3);
-  o.connect(v).connect(ac.destination); o.start(t); o.stop(t + .35);
-}
-function compas(ac: AudioContext, t0: number): number {
-  const pulso = 60 / 108;
-  PROGRESION.forEach((acorde, ci) => {
-    const t = t0 + ci * 4 * pulso;
-    acorde.forEach(n => tono(ac, NOTA(n - 12), t, 4 * pulso, 'triangle', .05));
-    tono(ac, NOTA(acorde[0] - 24), t, 2 * pulso, 'sine', .18); tono(ac, NOTA(acorde[0] - 24), t + 2 * pulso, 2 * pulso, 'sine', .15);
-    for (let s = 0; s < 8; s++) tono(ac, NOTA(acorde[s % 3] + (s > 3 ? 12 : 0)), t + s * pulso / 2, pulso * .45, 'square', .025);
-    for (let k = 0; k < 4; k++) bombo(ac, t + k * pulso);
-  });
-  return 16 * pulso;
+const BPM = 128, PULSO = 60 / BPM, S16 = PULSO / 4;
+const PROGRESION = [[57, 60, 64, 67], [53, 57, 60, 64], [48, 52, 55, 59], [55, 59, 62, 65]]; // Am7 Fmaj7 Cmaj7 G7
+const ACIDA = [0, 0, 12, 0, 0, 10, 0, 12, 0, 0, 15, 0, 12, 0, 7, 10];
+
+function crearMotor(ac: AudioContext): () => (t0: number) => number {
+  const master = ac.createGain(); master.gain.value = .5;
+  const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
+  master.connect(comp).connect(ac.destination);
+  const ruido = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const dr = ruido.getChannelData(0); for (let i = 0; i < dr.length; i++) dr[i] = Math.random() * 2 - 1;
+  const duck = ac.createGain(); duck.connect(master); // sidechain: baja con cada bombo
+  const pad = ac.createGain(); const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400; pad.connect(lp).connect(duck);
+
+  const env = (g: GainNode, t: number, at: number, d: number, pk: number) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(pk, t + at); g.gain.exponentialRampToValueAtTime(.0001, t + d); };
+  const osc = (tipo: OscillatorType, f: number, t: number, d: number, pk: number, dest: AudioNode, det = 0) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = tipo; o.frequency.value = f; o.detune.value = det; env(g, t, .01, d, pk); o.connect(g).connect(dest); o.start(t); o.stop(t + d + .05); };
+  const sonido = (t: number, d: number, pk: number, hp: number) => { const src = ac.createBufferSource(); src.buffer = ruido; const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; const g = ac.createGain(); env(g, t, .002, d, pk); src.connect(f).connect(g).connect(master); src.start(t); src.stop(t + d + .05); };
+  const bombo = (t: number) => {
+    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(48, t + .12); g.gain.setValueAtTime(1.1, t); g.gain.exponentialRampToValueAtTime(.001, t + .38); o.connect(g).connect(master); o.start(t); o.stop(t + .4);
+    duck.gain.cancelScheduledValues(t); duck.gain.setValueAtTime(.15, t); duck.gain.linearRampToValueAtTime(1, t + PULSO * .55);
+  };
+  const acida = (f: number, t: number, d: number, corte: number) => { const o = ac.createOscillator(), fl = ac.createBiquadFilter(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.value = f; fl.type = 'lowpass'; fl.Q.value = 14; fl.frequency.setValueAtTime(corte * 3, t); fl.frequency.exponentialRampToValueAtTime(Math.max(120, corte * .4), t + d); env(g, t, .004, d, .13); o.connect(fl).connect(g).connect(duck); o.start(t); o.stop(t + d + .05); };
+  const subida = (t: number, d: number) => { const src = ac.createBufferSource(); src.buffer = ruido; src.loop = true; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 3; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(9000, t + d); const g = ac.createGain(); g.gain.setValueAtTime(.001, t); g.gain.exponentialRampToValueAtTime(.35, t + d); g.gain.setValueAtTime(0, t + d); src.connect(f).connect(g).connect(master); src.start(t); src.stop(t + d + .05); };
+
+  let frase = 0;
+  return () => (t0: number) => {
+    const sec = frase % 4, largo = 16 * PULSO; // 0 intro filtrada · 1-2 completo · 3 subida
+    lp.frequency.cancelScheduledValues(t0);
+    if (sec === 0) { lp.frequency.setValueAtTime(500, t0); lp.frequency.exponentialRampToValueAtTime(2400, t0 + largo); }
+    else if (sec === 3) { lp.frequency.setValueAtTime(2400, t0); lp.frequency.exponentialRampToValueAtTime(700, t0 + largo * .75); lp.frequency.exponentialRampToValueAtTime(5000, t0 + largo); }
+    else lp.frequency.setValueAtTime(3200, t0);
+    PROGRESION.forEach((acorde, ci) => {
+      const t = t0 + ci * 4 * PULSO, raiz = acorde[0] - 24;
+      for (let b = 0; b < 4; b++) {
+        const tb = t + b * PULSO;
+        if (!(sec === 3 && ci === 3 && b >= 2)) bombo(tb);
+        if (b % 2 === 1) { sonido(tb, .16, .4, 1200); osc('triangle', 220, tb, .08, .2, master); } // aplauso
+        sonido(tb + PULSO / 2, .13, .2, 6000); // platillo abierto a contratiempo
+        if (sec > 0) for (let k = 0; k < 4; k++) sonido(tb + k * S16, .025, k % 2 ? .07 : .11, 9500);
+        osc('sine', NOTA(raiz), tb + PULSO / 2, PULSO * .42, .35, duck); // sub bajo
+      }
+      for (let k = 0; k < 16; k++) { if (sec === 0 && k % 4) continue; acida(NOTA(raiz + 12 + ACIDA[k]), t + k * S16, S16 * .9, sec === 3 ? 600 + k * 90 : 1400); }
+      for (const off of [0, 1.5, 2.5]) { const ts = t + off * PULSO; acorde.forEach(n => { osc('sawtooth', NOTA(n), ts, PULSO * .32, .04, pad, -10); osc('sawtooth', NOTA(n), ts, PULSO * .32, .04, pad, 10); }); }
+      if (sec === 1 || sec === 2) for (let k = 0; k < 8; k++) osc('square', NOTA(acorde[(k * 3) % 4] + 12), t + k * PULSO / 2, PULSO * .25, .04, duck);
+    });
+    if (sec === 3) { subida(t0 + 8 * PULSO, 8 * PULSO); for (let i = 0; i < 16; i++) sonido(t0 + 12 * PULSO + i * S16, .04, .05 + i * .025, 2500); }
+    frase++;
+    return largo;
+  };
 }
 
 export function WrappedPlayer({ datos, cierre, onCerrar }: { datos: WrappedDatos; cierre: CierreWrapped; /** Admin: botón «Cerrar» y tecla Esc */ onCerrar?: () => void }) {
@@ -219,17 +246,17 @@ export function WrappedPlayer({ datos, cierre, onCerrar }: { datos: WrappedDatos
   }, [pantallas.length, onCerrar]);
 
   // música
-  const audio = useRef<{ ac: AudioContext | null; lazo: ReturnType<typeof setInterval> | null }>({ ac: null, lazo: null });
+  const audio = useRef<{ ac: AudioContext | null; lazo: ReturnType<typeof setInterval> | null; compas: ((t0: number) => number) | null }>({ ac: null, lazo: null, compas: null });
   const [musica, setMusica] = useState<'apagada' | 'sonando' | 'sin_audio'>('apagada');
   const alternarMusica = () => {
     try {
       const a = audio.current;
-      if (!a.ac) { const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext; a.ac = new Ctor(); }
+      if (!a.ac) { const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext; a.ac = new Ctor(); a.compas = crearMotor(a.ac)(); }
       const ac = a.ac;
       if (musica === 'sonando') { if (a.lazo) clearInterval(a.lazo); a.lazo = null; void ac.suspend(); setMusica('apagada'); return; }
       void ac.resume();
-      let t = ac.currentTime + .1; const largo = compas(ac, t); t += largo;
-      a.lazo = setInterval(() => { if (t - ac.currentTime < 4) { compas(ac, t); t += largo; } }, 1000);
+      const compas = a.compas!; let t = ac.currentTime + .1; t += compas(t);
+      a.lazo = setInterval(() => { if (t - ac.currentTime < 4) t += compas(t); }, 1000);
       setMusica('sonando');
     } catch { setMusica('sin_audio'); }
   };
