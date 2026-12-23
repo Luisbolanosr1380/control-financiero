@@ -250,7 +250,7 @@ function Deco({ tipo, clara }: { tipo: TipoDeco; clara: boolean }) {
     case 'facturado': return esq(<>
       <rect x="-40" y="40" width="200" height="200" rx="100" fill={f} /><rect x="250" y="560" width="220" height="220" rx="40" fill={f} transform="rotate(18 360 670)" />
       <Factura x={290} y={70} r={12} c={c} /><Factura x={20} y={600} r={-16} s={1.1} c={c} cl="wr-f2" /><Factura x={310} y={430} r={-6} s={.7} c={c} cl="wr-f3" />
-      <path d="M0 330 Q100 290 200 330 T400 330" fill="none" stroke={c} strokeWidth="3" strokeLinecap="round" className="wr-onda" />
+      <path d="M0 330 C66 290 133 290 200 330 S333 370 400 330" fill="none" stroke={c} strokeWidth="3" strokeLinecap="round" className="wr-onda" />
       <Chispa x={140} y={120} k={.8} c={a} /><Chispa x={240} y={740} k={.7} c={a} />
     </>);
     case 'facturas': return esq(<>
