@@ -11,7 +11,9 @@ const isPublicRoute = createRouteMatcher([
 // DETALLE DIGITAL (029): la página pública del cliente y su endpoint NO pasan por Clerk (ni handshake ni cookies):
 // el link lleva su propio token (en el fragmento #) y la RPC valida todo. El layout raíz lee el header para no cargar
 // ClerkProvider ni el service worker en esa página (nada de terceros).
-const isRutaPublicaCliente = createRouteMatcher(['/aprobar-detalle(.*)', '/api/aprobar-detalle(.*)']);
+// WRAPPED ANUAL (050): /wrapped/<token> es la página pública del resumen del año (solo lectura, sin login). El token se
+// valida en la base; /admin/wrapped NO entra acá (sigue detrás de Clerk y del permiso).
+const isRutaPublicaCliente = createRouteMatcher(['/aprobar-detalle(.*)', '/api/aprobar-detalle(.*)', '/wrapped/(.*)']);
 
 const conClerk = clerkMiddleware(async (auth, req) => {
   if (!isPublicRoute(req)) {
