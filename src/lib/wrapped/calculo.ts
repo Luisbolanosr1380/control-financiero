@@ -15,7 +15,7 @@
  */
 
 export interface FilaFactura { noFactura: string; fecha: string; clienteId: string | null; subtotal: number; total: number }
-export interface FilaCobro { fecha: string; monto: number }
+export interface FilaCobro { fecha: string; monto: number; /** fecha de emisión de la factura cobrada, si se conoce */ fechaFactura?: string | null }
 export interface FilaEvaluacion { servicio: string; expedienteId: string }
 
 export interface BaseWrapped {
@@ -24,6 +24,7 @@ export interface BaseWrapped {
   cobros: FilaCobro[];
   evaluaciones: FilaEvaluacion[];
   /** cliente_id → nombre para mostrar y NIT (el ranking junta las fichas que comparten NIT) */ clientes: Record<string, { nombre: string; nit: string }>;
+  /** la meta mensual vigente (sin IVA), de Meta › Panorama; null si no hay */ meta?: { monto: number; mes: string } | null;
 }
 
 export interface MesMonto { /** 1-12 */ mes: number; monto: number }
@@ -63,6 +64,12 @@ export interface WrappedDatos {
     /** % entero contra el mes bajo y contra los meses de antes */ pctVsBajo: number; pctVsAntes: number | null;
     /** el mes en curso, si todavía no terminó: lo que lleva */ mesActual: MesMonto | null;
   } | null;
+  /** Días entre la factura y su cobro, ponderado por monto (un cobro anticipado cuenta 0). null con menos de 20 cobros con factura. */
+  cobranza?: { dias: number; primerSemestre: number | null; segundoSemestre: number | null; n: number } | null;
+  /** Clientes (una ficha por empresa) según en cuántos meses distintos del año se les facturó */
+  recurrencia?: { total: number; dosOMas: number; seisOMas: number } | null;
+  /** Meta mensual contra el ritmo reciente (el promedio después del mes más flojo, o de los últimos 3 meses terminados) */
+  meta?: { monto: number; ritmo: number; /** % entero que falta crecer; 0 o negativo = ya se alcanza */ falta: number; mejorMes: MesMonto | null } | null;
   /** null si el año anterior está incompleto en el sistema */
   comparacion: { anioAnterior: number; /** % entero, puede ser negativo */ pct: number; /** true: se comparó hasta la misma fecha del año anterior */ mismoPeriodo: boolean } | null;
 }
@@ -159,6 +166,14 @@ export function calcularRecuperacion(meses: readonly number[], terminados: reado
   };
 }
 
+export function calcularCobranza(cobros: readonly FilaCobro[]): WrappedDatos['cobranza'] {
+  const con = cobros.filter(c => c.fechaFactura && num(c.monto) > 0);
+  if (con.length < 20) return null;
+  const dias = (c: FilaCobro) => Math.max(0, Math.round((Date.parse(c.fecha.slice(0, 10)) - Date.parse(String(c.fechaFactura).slice(0, 10))) / 86_400_000));
+  const pond = (xs: readonly FilaCobro[]) => { const m = xs.reduce((s, c) => s + num(c.monto), 0); return xs.length >= 10 && m > 0 ? Math.round(xs.reduce((s, c) => s + dias(c) * num(c.monto), 0) / m) : null; };
+  return { dias: pond(con) ?? 0, primerSemestre: pond(con.filter(c => mesDe(c.fecha) <= 6)), segundoSemestre: pond(con.filter(c => mesDe(c.fecha) > 6)), n: con.length };
+}
+
 export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-MM-DD de hoy en Guatemala */ hoy: string; empresa: string }): WrappedDatos {
   const { anio } = p;
   const anioHoy = Number(p.hoy.slice(0, 4));
@@ -232,6 +247,7 @@ export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-M
     : null;
 
   const mesesPromedio = enCurso ? mesCorte : 12;
+  const recuperacion = calcularRecuperacion(meses, terminados, peorMes, mesCorte, mesCorteTerminado);
   return {
     version: 1, anio, empresa: p.empresa, corte, enCurso,
     facturado: { sinIva, conIva, promedioMensual: r2(sinIva / mesesPromedio), meses: mesesPromedio },
@@ -243,7 +259,21 @@ export function calcularWrapped(base: BaseWrapped, p: { anio: number; /** YYYY-M
     clientes: { distintos: fichas.size, top },
     facturaMayor: r2(Math.max(0, ...[...porFactura.values()].map(x => x.subtotal))),
     personas: new Set(base.evaluaciones.map(e => e.expedienteId)).size,
-    recuperacion: calcularRecuperacion(meses, terminados, peorMes, mesCorte, mesCorteTerminado),
+    recuperacion,
+    cobranza: calcularCobranza(cobros),
+    recurrencia: (() => {
+      const mesesPor = new Map<string, Set<number>>();
+      for (const f of facturas) { if (!f.clienteId) continue; const k = claveCliente(f.clienteId, base.clientes[f.clienteId]?.nit); const x = mesesPor.get(k) ?? new Set<number>(); x.add(mesDe(f.fecha)); mesesPor.set(k, x); }
+      const n = [...mesesPor.values()].map(x => x.size);
+      return n.length ? { total: n.length, dosOMas: n.filter(x => x >= 2).length, seisOMas: n.filter(x => x >= 6).length } : null;
+    })(),
+    meta: (() => {
+      const m = base.meta; if (!m || !(m.monto > 0)) return null;
+      const ult = terminados.slice(-3);
+      const ritmo = recuperacion ? recuperacion.despues.promedio : ult.length ? r2(ult.reduce((s, x) => s + x.monto, 0) / ult.length) : 0;
+      if (!(ritmo > 0)) return null;
+      return { monto: r2(m.monto), ritmo, falta: Math.round((m.monto - ritmo) / ritmo * 100), mejorMes };
+    })(),
     comparacion,
   };
 }

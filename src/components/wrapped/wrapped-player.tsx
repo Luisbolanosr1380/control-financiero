@@ -72,6 +72,25 @@ const CSS = `
 .wr-top li{display:grid;grid-template-columns:2.2em 1fr auto;gap:10px;align-items:baseline;font-size:clamp(15px,3.2vw,19px);font-weight:800;animation:wr-in .5s both}
 .wr-top li em{font-style:normal;font-size:1.4em;opacity:.6}
 .wr-top li small{font-weight:500;opacity:.85;font-size:inherit}
+.wr-gauge{width:min(260px,70%);margin:4px 0 -6px}.wr-gauge svg{width:100%;display:block}
+.wr-gauge-fondo{fill:none;stroke:rgba(255,248,234,.18);stroke-width:16;stroke-linecap:round}
+.wr-gauge-valor{fill:none;stroke:#ffd54f;stroke-width:16;stroke-linecap:round;stroke-dasharray:267;stroke-dashoffset:267;animation:wr-llena 1.4s .2s cubic-bezier(.2,.8,.2,1) forwards}
+@keyframes wr-llena{to{stroke-dashoffset:var(--wr-v)}}
+.wr-hbar{display:grid;gap:10px;margin-top:18px;max-width:520px}
+.wr-hbar div{display:grid;grid-template-columns:130px 1fr auto;align-items:center;gap:10px;font-size:14px}
+.wr-hbar i{display:block;height:14px;border-radius:7px;background:#ffd54f;transform-origin:left;animation:wr-ancho 1s cubic-bezier(.2,.8,.2,1) both}
+.wr-hbar div+div i{background:#ff8a65}
+@keyframes wr-ancho{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.wr-fila{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.wr-dona{position:relative;width:132px;height:132px;flex:none}.wr-dona svg{width:100%;height:100%;transform:rotate(-90deg)}
+.wr-dona b{position:absolute;inset:0;display:grid;place-items:center;font-size:30px;font-weight:900}
+.wr-dona-fondo{fill:none;stroke:rgba(255,248,234,.18);stroke-width:14}
+.wr-dona-valor{fill:none;stroke:#ffd54f;stroke-width:14;stroke-linecap:round;stroke-dasharray:314;stroke-dashoffset:314;animation:wr-llena 1.4s .2s cubic-bezier(.2,.8,.2,1) forwards}
+.wr-meta{margin:22px 0 6px;max-width:560px}
+.wr-meta-pista{height:22px;border-radius:11px;background:rgba(255,248,234,.16);overflow:hidden;position:relative}
+.wr-meta-pista::after{content:"";position:absolute;right:0;top:0;bottom:0;width:4px;background:#ffd54f}
+.wr-meta-pista i{display:block;height:100%;border-radius:11px;background:linear-gradient(90deg,#ff8a65,#ffd54f);transform-origin:left;animation:wr-ancho 1.6s .3s cubic-bezier(.2,.8,.2,1) both}
+.wr-meta-etq{display:flex;justify-content:space-between;font-size:14px;margin-top:8px;opacity:.9}
 .wr-mini{display:flex;align-items:flex-end;gap:8px;height:120px;margin-top:20px;max-width:520px}
 .wr-mini div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
 .wr-mini i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:rgba(255,248,234,.35);transform-origin:bottom;animation:wr-crece .9s cubic-bezier(.2,.8,.2,1) both}
@@ -136,6 +155,22 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
     <div className="wr-big"><Conteo n={d.cobrado.monto} q /></div>
     <p className="wr-t">en <b>{entero(d.cobrado.n)} cobros</b>: equivale al <b>{d.cobrado.pct}%</b> de lo facturado con IVA.{d.cobrado.mesTop ? <> {nombreMes(d.cobrado.mesTop, true)} fue el mes que más dinero entró.</> : null}</p>
   </> });
+  const cz = d.cobranza;
+  if (cz && cz.dias > 0) {
+    const dif = cz.primerSemestre !== null && cz.segundoSemestre !== null ? cz.segundoSemestre - cz.primerSemestre : null;
+    const escala = Math.max(60, cz.dias, cz.primerSemestre ?? 0, cz.segundoSemestre ?? 0);
+    p.push({ fondo: '#1d3b8f', deco: 'cobranza', contenido: <>
+      <div className="wr-k">Cobranza</div>
+      <div className="wr-gauge" aria-hidden="true">
+        <svg viewBox="0 0 200 110"><path d="M15 100 A85 85 0 0 1 185 100" className="wr-gauge-fondo" /><path d="M15 100 A85 85 0 0 1 185 100" className="wr-gauge-valor" style={{ ['--wr-v' as string]: String(Math.round(267 * (1 - Math.min(1, cz.dias / escala)))) }} /></svg>
+      </div>
+      <div className="wr-big"><Conteo n={cz.dias} /> días</div>
+      <p className="wr-t">es lo que tarda, en promedio, en entrar el dinero de una factura{dif === null ? '.' : dif >= 3 ? <>. En la segunda mitad del año tardó <b>{dif} días más</b>: ahí hay espacio para mejorar.</> : dif <= -3 ? <>, y en la segunda mitad del año cobramos <b>{Math.abs(dif)} días más rápido</b>.</> : <>, y lo mantuvimos todo el año.</>}</p>
+      {cz.primerSemestre !== null && cz.segundoSemestre !== null && <div className="wr-hbar">
+        {[['Enero a junio', cz.primerSemestre], ['Julio a diciembre', cz.segundoSemestre]].map(([t, v], i) => <div key={i}><span>{t}</span><i style={{ width: `${Math.round(Number(v) / escala * 100)}%`, animationDelay: `${300 + i * 200}ms` }} /><b>{v} días</b></div>)}
+      </div>}
+    </> });
+  }
   if (d.mejorMes) {
     const max = Math.max(...d.meses, 1);
     p.push({ fondo: '#14211d', deco: 'meses', contenido: <>
@@ -208,6 +243,31 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
     <h2 className="wr-h2">{d.clientes.distintos === 1 ? 'cliente' : 'clientes distintos'}</h2>
     <p className="wr-t">{d.personas > 0 ? <>Detrás de todo, <b>{entero(d.personas)} personas evaluadas</b>. Y la </> : 'La '}factura más grande del año fue de <b>{Q(d.facturaMayor)}</b>.</p>
   </> });
+  const rc = d.recurrencia;
+  if (rc && rc.total >= 10 && rc.dosOMas > 0) {
+    const pct = Math.round(rc.dosOMas / rc.total * 100);
+    p.push({ fondo: '#00695c', deco: 'vuelven', contenido: <>
+      <div className="wr-k">Los que vuelven</div>
+      <div className="wr-fila">
+        <div className="wr-dona" aria-hidden="true"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" className="wr-dona-fondo" /><circle cx="60" cy="60" r="50" className="wr-dona-valor" style={{ ['--wr-v' as string]: String(Math.round(314 * (1 - pct / 100))) }} /></svg><b>{pct}%</b></div>
+        <div><div className="wr-big"><Conteo n={rc.dosOMas} /></div><h2 className="wr-h2" style={{ fontSize: 'clamp(22px,5vw,36px)' }}>clientes nos contrataron en más de un mes</h2></div>
+      </div>
+      <p className="wr-t">{pct >= 50 ? 'Más de la mitad' : `El ${pct}%`} de los {entero(rc.total)} clientes con los que trabajamos regresó.{rc.seisOMas > 0 ? <> <b>{entero(rc.seisOMas)}</b> estuvieron con nosotros 6 meses o más.</> : null}</p>
+    </> });
+  }
+  const mt = d.meta;
+  if (mt) {
+    const avance = Math.min(100, Math.round(mt.ritmo / mt.monto * 100));
+    p.push({ fondo: '#3a1c71', deco: 'meta', contenido: <>
+      <div className="wr-k">Lo que viene</div>
+      <h2 className="wr-h2">La meta: {Q(mt.monto)} al mes</h2>
+      <div className="wr-meta" aria-hidden="true">
+        <div className="wr-meta-pista"><i style={{ width: `${avance}%` }} /></div>
+        <div className="wr-meta-etq"><span>Hoy: <b>{Q(mt.ritmo)}</b> al mes</span><span>Meta</span></div>
+      </div>
+      <p className="wr-t">{mt.falta > 0 ? <>Para llegar hay que crecer <b>{mt.falta}%</b> sobre el ritmo de los últimos meses.</> : <>El ritmo de los últimos meses ya alcanza la meta.</>}{mt.mejorMes && mt.mejorMes.monto >= mt.monto ? <> Ya lo hicimos una vez: en {nombreMes(mt.mejorMes.mes)} facturamos <b>{Q(mt.mejorMes.monto)}</b>.</> : null}</p>
+    </> });
+  }
   p.push({ fondo: '#0f3d33', deco: 'cierre', contenido: <>
     <div className="wr-k">{d.empresa} · Cierre {d.anio}</div>
     <h1 className="wr-h1" style={{ fontSize: 'clamp(30px,7vw,60px)' }}>{cierre.titulo}</h1>
@@ -218,7 +278,7 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
 }
 
 /* ── Dibujos abstractos de fondo (facturas, monedas, barras…), al estilo de las historias de Spotify ── */
-type TipoDeco = 'intro' | 'vacio' | 'facturado' | 'facturas' | 'cobro' | 'meses' | 'remontada' | 'servicio' | 'cliente' | 'top' | 'personas' | 'cierre';
+type TipoDeco = 'intro' | 'vacio' | 'facturado' | 'facturas' | 'cobro' | 'cobranza' | 'meses' | 'remontada' | 'servicio' | 'cliente' | 'top' | 'personas' | 'vuelven' | 'meta' | 'cierre';
 function Factura({ x, y, r = 0, s = 1, c, cl = 'wr-f1' }: { x: number; y: number; r?: number; s?: number; c: string; cl?: string }) {
   return (
     <g transform={`translate(${x} ${y}) rotate(${r}) scale(${s})`}><g className={cl}>
@@ -293,6 +353,22 @@ function Deco({ tipo, clara }: { tipo: TipoDeco; clara: boolean }) {
     case 'personas': return esq(<>
       <g fill={c}>{Array.from({ length: 60 }, (_, i) => { const x = 20 + (i % 10) * 40, y = 560 + Math.floor(i / 10) * 40; return <g key={i} className={i % 7 === 0 ? 'wr-late' : undefined}><circle cx={x} cy={y} r="7" /><path d={`M${x - 11} ${y + 22} a11 11 0 0 1 22 0 z`} /></g>; })}</g>
       <circle cx="330" cy="110" r="110" fill={f} /><Chispa x={300} y={100} c={a} />
+    </>);
+    case 'cobranza': return esq(<>
+      <circle cx="330" cy="120" r="80" fill="none" stroke={c} strokeWidth="3" /><path d="M330 120 V70 M330 120 L365 140" stroke={a} strokeWidth="6" strokeLinecap="round" className="wr-gira-lento" style={{ transformOrigin: '330px 120px' }} />
+      {Array.from({ length: 12 }, (_, i) => { const t = i / 12 * Math.PI * 2; return <circle key={i} cx={330 + Math.cos(t) * 66} cy={120 + Math.sin(t) * 66} r="3" fill={c} />; })}
+      <Factura x={30} y={630} r={-10} c={c} /><Moneda x={150} y={720} r={24} c={c} cl="wr-f3" />
+      <path d="M110 660 h30 l-8 -8 M140 660 l-8 8" stroke={a} strokeWidth="4" fill="none" strokeLinecap="round" strokeLinejoin="round" className="wr-f2" />
+    </>);
+    case 'vuelven': return esq(<>
+      <g className="wr-gira-lento" style={{ transformOrigin: '320px 140px' }}><path d="M250 140 A70 70 0 0 1 380 110" fill="none" stroke={a} strokeWidth="6" strokeLinecap="round" /><path d="M370 92 l12 20 l-22 4" fill="none" stroke={a} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" /><path d="M390 140 A70 70 0 0 1 260 170" fill="none" stroke={c} strokeWidth="6" strokeLinecap="round" /></g>
+      <g fill={c}>{Array.from({ length: 40 }, (_, i) => { const x = 30 + (i % 8) * 44, y = 620 + Math.floor(i / 8) * 40; return <circle key={i} cx={x} cy={y} r={i % 2 ? 6 : 9} className={i % 2 ? undefined : 'wr-late'} style={{ animationDelay: `${(i % 5) * 300}ms` }} />; })}</g>
+    </>);
+    case 'meta': return esq(<>
+      {[110, 80, 50, 20].map((r, i) => <circle key={r} cx="320" cy="140" r={r} fill={i % 2 ? 'none' : f} stroke={c} strokeWidth="3" />)}
+      <path d="M200 260 L318 142" stroke={a} strokeWidth="5" strokeLinecap="round" className="wr-traza" /><path d="M318 142 l-22 4 l4 -22" fill={a} />
+      <path d="M60 760 V600" stroke={c} strokeWidth="4" /><path d="M60 600 h70 l-14 18 l14 18 h-70" fill={f} stroke={c} strokeWidth="3" className="wr-f1" />
+      <Chispa x={110} y={160} k={.8} c={a} /><Chispa x={360} y={330} k={.6} c={a} />
     </>);
     case 'cierre': return esq(<>
       {Array.from({ length: 34 }, (_, i) => { const x = (i * 97) % 400, y = (i * 53) % 800, r = (i * 37) % 180; const col = [a, c, 'rgba(232,185,35,.55)', 'rgba(228,87,46,.45)'][i % 4]; return i % 3 === 0 ? <circle key={i} className="wr-confeti" style={{ animationDelay: `${(i % 9) * 300}ms` }} cx={x} cy={y} r="5" fill={col} /> : <rect key={i} className="wr-confeti" style={{ animationDelay: `${(i % 9) * 300}ms` }} x={x} y={y} width="12" height="5" rx="2" fill={col} transform={`rotate(${r} ${x} ${y})`} />; })}
