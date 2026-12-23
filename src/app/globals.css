@@ -1234,3 +1234,11 @@ input:focus, textarea:focus, select:focus, button:focus { outline: none; }
   .table th.col-empresa, .table td.col-empresa { min-width: 150px; max-width: 170px; }
   .table th.col-estado, .table td.col-estado { min-width: 130px; }
 }
+
+/* Por facturar · lista de clientes: más compacta y con scroll horizontal dentro de la tarjeta;
+   el cliente queda fijo a la izquierda y su nombre puede ocupar dos líneas. */
+.table-clientes thead th, .table-clientes tbody td { padding-left: 10px; padding-right: 10px; }
+.table-clientes tbody td { height: auto; padding-top: 7px; padding-bottom: 7px; }
+.table-clientes .col-cli { position: sticky; left: 0; z-index: 1; background: var(--paper); min-width: 200px; max-width: 280px; white-space: normal; box-shadow: 8px 0 8px -8px rgba(0, 0, 0, 0.12); }
+.table-clientes thead th.col-cli { background: var(--bg-2); z-index: 2; }
+.table-clientes tbody tr:hover td.col-cli { background: var(--paper-tint); }

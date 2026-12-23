@@ -30,7 +30,7 @@ import { formatearFechaCompacta } from '@/lib/utils/fechas';
 import { formatearFechaCorta } from '@/lib/utils/fechas';
 import { textoVia, viaPorNit, type ResumenIntermediario } from '@/lib/facturacion-agenda/intermediarios';
 import { totalEnProceso } from '@/lib/facturacion-agenda/en-proceso';
-import { COLOR_TRAMO, DIAS_ATRASO, ETIQUETA_TRAMO, csvAtrasados, esAtrasado, kpiAtrasados, ordenarPorAtraso, resumirAntiguedad, textoCelda, textoHace, totalCelda, tramoDe, type CeldaAntiguedad, type TramoAntiguedad } from '@/lib/facturacion-agenda/antiguedad';
+import { COLOR_TRAMO, DIAS_ATRASO, ETIQUETA_TRAMO, csvAtrasados, esAtrasado, kpiAtrasados, ordenarPorAtraso, resumirAntiguedad, textoHace, totalCelda, tramoDe, type CeldaAntiguedad, type TramoAntiguedad } from '@/lib/facturacion-agenda/antiguedad';
 
 interface Props { disponible: boolean; configurada: boolean; writeback: boolean; grupos: GrupoCliente[]; kpis: KpisPorFacturar; sync: SyncEstado | null; total: number; sinMapear: { expedientes: number; empresas: number }; noFacturan: EmpresaNoFactura[]; clientes: ClienteSlim[]; detalles: VistaPorFacturar['detalles']; detallesLista: DetalleFacturacion[]; agregadoEnSql: boolean; /** 031: resumen de aperturas del último link por detalle enviado (Visto / Sin abrir) */ aperturas?: Record<string, ResumenAperturas>; /** 032: detalles con el papel firmado subido */ firmados?: string[]; /** 034: paquetes prepagados vigentes por NIT */ paquetesPorNit?: Record<string, Paquete[]>; /** 040: la cola por intermediario (bloque «Intermediarios» y chip «vía …») */ intermediarios?: ResumenIntermediario[]; /** «En proceso (al terminar)»: total y clientes que solo tienen trabajo en proceso */ enProceso?: VistaPorFacturar['enProceso']; /** 046: antigüedad de lo listo (ausente = falta la migración 046) */ antiguedad?: VistaPorFacturar['antiguedad']; /** `?pestana=sin_mapear&q=…`: abrir en esa pestaña con la búsqueda puesta (enlace desde «Atrasados por mes») */ pestanaInicial?: Pestana; /** 048: pruebas facturadas por anticipado que quedaron sin cobro en la Agenda */ anticipadasSinResultado?: ResumenAnticipadasSinResultado; qSinMapear?: string }
 export type Pestana = 'facturables' | 'sin_mapear' | 'no_facturan' | 'detalles';
@@ -219,8 +219,9 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
       </div>
 
       <div className="card">
-        <table className="table">
-          <thead><tr><th>Cliente</th><th className="num">Listos</th><th className="num" title={`Pruebas listas y sin facturar con más de ${DIAS_ATRASO.rojo} días desde su fecha de resultado: cantidad · monto sin IVA`}>{ETIQUETA_TRAMO.mas60}</th><th className="num" title={`Pruebas listas y sin facturar con ${DIAS_ATRASO.ambar} a ${DIAS_ATRASO.rojo} días desde su fecha de resultado: cantidad · monto sin IVA`}>{ETIQUETA_TRAMO.de30a60}</th><th className="num">Total sin IVA</th><th className="num">Con IVA</th><th className="num" title="Lo que viene: pruebas agendadas o en curso, con su valor estimado sin IVA. No se puede facturar todavía.">En proceso</th><th className="num">Sin tarifa</th><th className="num">Sin mapear</th><th className="num">Facturados</th><th title="Fecha de resultado más vieja de lo listo y sin facturar">Desde</th><th style={{ width: 160 }}>Estado</th></tr></thead>
+        <div className="table-scroll">
+        <table className="table table-clientes" data-lista="clientes">
+          <thead><tr><th className="col-cli">Cliente</th><th className="num">Listos</th><th className="num" title={`Pruebas listas y sin facturar con más de ${DIAS_ATRASO.rojo} días desde su fecha de resultado: cantidad · monto sin IVA`}>{ETIQUETA_TRAMO.mas60}</th><th className="num" title={`Pruebas listas y sin facturar con ${DIAS_ATRASO.ambar} a ${DIAS_ATRASO.rojo} días desde su fecha de resultado: cantidad · monto sin IVA`}>{ETIQUETA_TRAMO.de30a60}</th><th className="num">Total sin IVA</th><th className="num">Con IVA</th><th className="num" title="Lo que viene: pruebas agendadas o en curso, con su valor estimado sin IVA. No se puede facturar todavía.">En proceso</th><th className="num">Sin tarifa</th><th className="num">Sin mapear</th><th className="num">Facturados</th><th title="Fecha de resultado más vieja de lo listo y sin facturar">Desde</th><th>Estado</th></tr></thead>
           <tbody>
             {filas.length === 0 && <tr><td colSpan={12} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-4)' }}>{soloEnProceso && !q && !intermediarioSel ? 'Ningún cliente con trabajo en proceso.' : soloAtrasados && !q && !intermediarioSel ? `Ningún cliente con pruebas de ${DIAS_ATRASO.ambar} días o más sin facturar.` : grupos.length === 0 ? (sinMapear.expedientes ? 'Ningún cliente con precio resuelto todavía: mapeá las empresas en la pestaña "Sin mapear".' : configurada ? 'Todavía no hay expedientes: corré "Traer ahora" o esperá el cron.' : 'Sin expedientes en esta base.') : intermediarioSel ? `Ningún cliente con expedientes en cola vía ${intermediarioSel.nombre}${intermediarioSel.faltan ? ': falta asignar quién paga' : ''}.` : 'Ningún cliente con esa búsqueda.'}</td></tr>}
             {filas.map(g => {
@@ -228,7 +229,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
               const ant = g.antiguedad ? resumirAntiguedad(g.antiguedad, hoyGt) : null;
               return (
                 <tr key={g.clave} className="clickable" style={{ cursor: 'pointer' }} onClick={() => router.push(href)} data-grupo={g.clave}>
-                  <td>
+                  <td className="col-cli">
                     <Link href={href} onClick={ev => ev.stopPropagation()} className="cell-strong" style={{ textDecoration: 'none', color: 'var(--ink)' }}>{g.nombre}</Link>
                     {g.nit && viaNit[g.nit]?.length ? <span className="badge badge-outline" style={{ fontSize: 10, marginLeft: 6 }} data-chip-via={viaNit[g.nit].join(', ')} title={`Tiene expedientes en cola que trajo: ${viaNit[g.nit].join(', ')}`}>{textoVia(viaNit[g.nit])}</span> : null}
                     <div className="cell-mute" style={{ fontSize: 11 }}>{g.nit ? <span className="num">NIT {g.nit}{g.nombreExterno && g.nombreExterno !== g.nombre ? ` · en la Agenda: ${g.nombreExterno}` : ''}</span> : <span>Empresa de la Agenda sin mapear</span>}</div>
@@ -256,6 +257,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
             })}
           </tbody>
         </table>
+        </div>
       </div>
       </>}
     </div>
@@ -265,7 +267,7 @@ export function PorFacturarClient({ disponible, configurada, writeback, grupos, 
 /** 046: «3 · Q1,200 (+1 sin tarifa)» en rojo (+60) o ámbar (30–60); «—» si no hay nada en ese tramo. */
 function CeldaTramo({ c, tramo }: { c: CeldaAntiguedad | undefined; tramo: TramoAntiguedad }) {
   const n = c ? totalCelda(c) : 0;
-  return <td className="num" style={{ whiteSpace: 'nowrap', fontSize: 12.5, color: n ? COLOR_TRAMO[tramo] : undefined, fontWeight: n ? 600 : undefined }} data-tramo={tramo} data-pruebas={n} data-monto={c?.monto ?? 0} title={n && c ? `${n} prueba${n === 1 ? '' : 's'} con ${ETIQUETA_TRAMO[tramo]}${c.sinTarifa ? ` · ${c.sinTarifa} sin tarifa (no suman monto)` : ''}` : undefined}>{n && c ? textoCelda(c) : <span className="cell-mute">—</span>}</td>;
+  return <td className="num" style={{ whiteSpace: 'nowrap', fontSize: 12.5, color: n ? COLOR_TRAMO[tramo] : undefined, fontWeight: n ? 600 : undefined }} data-tramo={tramo} data-pruebas={n} data-monto={c?.monto ?? 0} title={n && c ? `${n} prueba${n === 1 ? '' : 's'} con ${ETIQUETA_TRAMO[tramo]}${c.sinTarifa ? ` · ${c.sinTarifa} sin tarifa (no suman monto)` : ''}` : undefined}>{n && c ? <>{c.pruebas ? `${c.pruebas} · Q${Math.round(c.monto).toLocaleString('en-US')}` : null}{c.sinTarifa ? <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.85 }}>{c.pruebas ? '+' : ''}{c.sinTarifa} sin tarifa</div> : null}</> : <span className="cell-mute">—</span>}</td>;
 }
 
 /** 018: empresas marcadas "no se factura" por este flujo, con motivo y botón para revertir (facturar_agenda). */
