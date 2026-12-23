@@ -36,7 +36,7 @@ export function WrappedAdminClient({ anio, anios, datos, cierre, foto, enlaces, 
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [aMano, setAMano] = useState('');
   const [dias, setDias] = useState(DIAS_POR_DEFECTO);
-  const [mostrarClientes, setMostrarClientes] = useState(false);
+  const [mostrarClientes, setMostrarClientes] = useState(true);
   const [conCorreo, setConCorreo] = useState(correoListo);
   const [mensaje, setMensaje] = useState('');
   const [creados, setCreados] = useState<EnlaceCreado[]>([]);
