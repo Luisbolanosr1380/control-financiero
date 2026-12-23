@@ -20,6 +20,24 @@ const CSS = `
 .wr-root *{box-sizing:border-box;min-width:0;margin:0}
 .wr-s{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:76px max(22px,6vw) 100px;overflow:hidden;animation:wr-in .6s cubic-bezier(.2,.8,.2,1)}
 .wr-s>.wr-w{width:100%;max-width:760px;margin:0 auto}
+.wr-deco{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;overflow:visible}
+.wr-deco-der{display:none}
+@media (min-aspect-ratio:3/4){.wr-deco{right:auto;width:50vh}.wr-deco-der{display:block;left:auto;right:0}}
+.wr-s>.wr-w{position:relative;z-index:1}
+@keyframes wr-flota{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes wr-giro{to{transform:rotate(360deg)}}
+@keyframes wr-late{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes wr-crece{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes wr-dibuja{from{stroke-dashoffset:900}to{stroke-dashoffset:0}}
+@keyframes wr-cae{0%{transform:translateY(-30px);opacity:0}15%{opacity:1}100%{transform:translateY(60px);opacity:0}}
+.wr-f1{animation:wr-flota 5s ease-in-out infinite}.wr-f2{animation:wr-flota 6.5s ease-in-out infinite .8s}.wr-f3{animation:wr-flota 4.2s ease-in-out infinite 1.6s}
+.wr-gira{animation:wr-giro 9s linear infinite}.wr-gira-lento{animation:wr-giro 40s linear infinite}
+.wr-late{animation:wr-late 3s ease-in-out infinite}
+.wr-barras rect{transform-box:fill-box;transform-origin:bottom;animation:wr-crece .9s cubic-bezier(.2,.8,.2,1) both}
+.wr-traza{stroke-dasharray:900;animation:wr-dibuja 1.6s cubic-bezier(.4,0,.2,1) both}
+.wr-onda{animation:wr-flota 4s ease-in-out infinite}
+.wr-confeti{animation:wr-cae 3.2s linear infinite}
+@media (prefers-reduced-motion:reduce){.wr-deco *{animation:none!important}}
 @keyframes wr-in{from{opacity:0;transform:translateY(24px) scale(.98)}to{opacity:1;transform:none}}
 .wr-k{font-size:15px;font-weight:800;opacity:.85;margin-bottom:12px}
 .wr-h1{font-weight:900;font-size:clamp(34px,9vw,76px);line-height:.95;letter-spacing:-.02em;overflow-wrap:anywhere}
@@ -76,7 +94,7 @@ function Conteo({ n, q = false }: { n: number; q?: boolean }) {
   return <>{q ? Q(v) : entero(v)}</>;
 }
 
-interface Pantalla { fondo: string; clara?: boolean; contenido: ReactNode }
+interface Pantalla { fondo: string; clara?: boolean; contenido: ReactNode; /** dibujo abstracto de fondo */ deco?: TipoDeco }
 
 const INICIALES = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const signo = (pct: number) => `${pct > 0 ? '+' : ''}${pct}%`;
@@ -86,36 +104,36 @@ const NUMEROS = ['', 'Un mes', 'Dos meses', 'Tres meses', 'Cuatro meses', 'Cinco
 export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantalla[] {
   const p: Pantalla[] = [];
   const hayFacturas = d.facturas.n > 0;
-  p.push({ fondo: '#0f3d33', contenido: <>
+  p.push({ fondo: '#0f3d33', deco: 'intro', contenido: <>
     <div className="wr-k">{d.empresa}</div>
     <h1 className="wr-h1">Nuestro Wrapped {d.anio}</h1>
     <p className="wr-t">{d.servicios.total > 0 ? 'Un año de facturas, cobros y miles de evaluaciones, contado en números.' : 'Un año de facturas y cobros, contado en números.'}</p>
     {d.enCurso && <p className="wr-note">Cifras de facturación y cobro de {d.empresa} al {fechaLarga(d.corte)}.</p>}
   </> });
   if (!hayFacturas) {
-    p.push({ fondo: '#14211d', contenido: <><h2 className="wr-h2">Todavía no hay facturas de {d.anio}.</h2><p className="wr-t">Cuando las haya, este resumen se arma solo.</p></> });
+    p.push({ fondo: '#14211d', deco: 'vacio', contenido: <><h2 className="wr-h2">Todavía no hay facturas de {d.anio}.</h2><p className="wr-t">Cuando las haya, este resumen se arma solo.</p></> });
     return p;
   }
-  p.push({ fondo: '#e8b923', clara: true, contenido: <>
+  p.push({ fondo: '#e8b923', clara: true, deco: 'facturado', contenido: <>
     <div className="wr-k">Este año facturamos</div>
     <div className="wr-big"><Conteo n={d.facturado.sinIva} q /></div>
     <p className="wr-t">sin IVA. Con IVA: <b>{Q(d.facturado.conIva)}</b>. Un promedio de <b>{Q(d.facturado.promedioMensual)}</b> cada mes.</p>
     {d.comparacion && <p className="wr-t">{d.comparacion.pct >= 0 ? <>Facturamos <b>{d.comparacion.pct}% más</b></> : <>Facturamos <b>{Math.abs(d.comparacion.pct)}% menos</b></>} que en {d.comparacion.anioAnterior}{d.comparacion.mismoPeriodo ? ' a la misma fecha' : ''}.</p>}
   </> });
-  p.push({ fondo: '#1b4fd8', contenido: <>
+  p.push({ fondo: '#1b4fd8', deco: 'facturas', contenido: <>
     <div className="wr-k">Emitimos</div>
     <div className="wr-big"><Conteo n={d.facturas.n} /></div>
     <h2 className="wr-h2">{d.facturas.n === 1 ? 'factura' : 'facturas'}</h2>
     {d.facturas.diaTop && d.facturas.diaTop.n > 1 && <p className="wr-t">El día más intenso fue el <b>{fechaLarga(d.facturas.diaTop.fecha, false)}</b>: {d.facturas.diaTop.n} facturas en un solo día.</p>}
   </> });
-  if (d.cobrado.n > 0) p.push({ fondo: '#0e7a5c', contenido: <>
+  if (d.cobrado.n > 0) p.push({ fondo: '#0e7a5c', deco: 'cobro', contenido: <>
     <div className="wr-k">Y cobramos</div>
     <div className="wr-big"><Conteo n={d.cobrado.monto} q /></div>
     <p className="wr-t">en <b>{entero(d.cobrado.n)} cobros</b>: equivale al <b>{d.cobrado.pct}%</b> de lo facturado con IVA.{d.cobrado.mesTop ? <> {nombreMes(d.cobrado.mesTop, true)} fue el mes que más dinero entró.</> : null}</p>
   </> });
   if (d.mejorMes) {
     const max = Math.max(...d.meses, 1);
-    p.push({ fondo: '#14211d', contenido: <>
+    p.push({ fondo: '#14211d', deco: 'meses', contenido: <>
       <div className="wr-k">Mes a mes (sin IVA)</div>
       <h2 className="wr-h2">{nombreMes(d.mejorMes.mes, true)} fue el mejor mes.{d.peorMes && d.peorMes.mes !== d.mejorMes.mes ? ` ${nombreMes(d.peorMes.mes, true)}, el más flojo.` : ''}</h2>
       <div className="wr-months" role="img" aria-label="Facturación de cada mes">
@@ -125,7 +143,7 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
     </> });
   }
   const { creciendo, salto, remontada } = d.rachas;
-  if (creciendo || salto) p.push({ fondo: '#e4572e', contenido: <>
+  if (creciendo || salto) p.push({ fondo: '#e4572e', deco: 'remontada', contenido: <>
     <div className="wr-k">Rachas y remontadas</div>
     {creciendo
       ? <><h2 className="wr-h2">{NUMEROS[creciendo.length] ?? `${creciendo.length} meses`} seguidos creciendo</h2>
@@ -136,7 +154,7 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
       {remontada && <div><b>{signo(remontada.pct)}</b>{nombreMes(remontada.mes)} se recuperó después de {nombreMes(remontada.mes - 1)}</div>}
     </div>
   </> });
-  if (d.servicios.estrella) p.push({ fondo: '#0b2a4a', contenido: <>
+  if (d.servicios.estrella) p.push({ fondo: '#0b2a4a', deco: 'servicio', contenido: <>
     <div className="wr-k">El servicio estrella</div>
     <h1 className="wr-h1">{d.servicios.estrella.nombre}</h1>
     <div className="wr-big"><Conteo n={d.servicios.estrella.n} /></div>
@@ -146,29 +164,113 @@ export function pantallasWrapped(d: WrappedDatos, cierre: CierreWrapped): Pantal
     </div>
   </> });
   const uno = d.clientes.top[0];
-  if (uno) p.push({ fondo: '#c2185b', contenido: <>
+  if (uno) p.push({ fondo: '#c2185b', deco: 'cliente', contenido: <>
     <div className="wr-k">Cliente número 1</div>
     <h1 className="wr-h1">{uno.nombre}</h1>
     <div className="wr-big">{Q(uno.monto)}</div>
     <p className="wr-t">{uno.pct}% de todo lo facturado en el año, en {uno.facturas} {uno.facturas === 1 ? 'factura' : 'facturas'}.</p>
   </> });
-  if (d.clientes.top.length > 1) p.push({ fondo: '#f4ead2', clara: true, contenido: <>
+  if (d.clientes.top.length > 1) p.push({ fondo: '#f4ead2', clara: true, deco: 'top', contenido: <>
     <div className="wr-k">Los {d.clientes.top.length} clientes que más facturamos</div>
     <ol className="wr-top">{d.clientes.top.map((c, i) => <li key={i} style={{ animationDelay: `${i * 90}ms` }}><em>{i + 1}</em><span>{c.nombre}</span><small>{Q(c.monto)}</small></li>)}</ol>
   </> });
-  p.push({ fondo: '#5b2bd1', contenido: <>
+  p.push({ fondo: '#5b2bd1', deco: 'personas', contenido: <>
     <div className="wr-k">Trabajamos con</div>
     <div className="wr-big"><Conteo n={d.clientes.distintos} /></div>
     <h2 className="wr-h2">{d.clientes.distintos === 1 ? 'cliente' : 'clientes distintos'}</h2>
     <p className="wr-t">{d.personas > 0 ? <>Detrás de todo, <b>{entero(d.personas)} personas evaluadas</b>. Y la </> : 'La '}factura más grande del año fue de <b>{Q(d.facturaMayor)}</b>.</p>
   </> });
-  p.push({ fondo: '#0f3d33', contenido: <>
+  p.push({ fondo: '#0f3d33', deco: 'cierre', contenido: <>
     <div className="wr-k">{d.empresa} · Cierre {d.anio}</div>
     <h1 className="wr-h1" style={{ fontSize: 'clamp(30px,7vw,60px)' }}>{cierre.titulo}</h1>
     <p className="wr-t" style={{ whiteSpace: 'pre-line', maxWidth: '36ch' }}>{cierre.texto}</p>
     <p className="wr-note">{d.empresa} · Finanzas</p>
   </> });
   return p;
+}
+
+/* ── Dibujos abstractos de fondo (facturas, monedas, barras…), al estilo de las historias de Spotify ── */
+type TipoDeco = 'intro' | 'vacio' | 'facturado' | 'facturas' | 'cobro' | 'meses' | 'remontada' | 'servicio' | 'cliente' | 'top' | 'personas' | 'cierre';
+function Factura({ x, y, r = 0, s = 1, c, cl = 'wr-f1' }: { x: number; y: number; r?: number; s?: number; c: string; cl?: string }) {
+  return (
+    <g transform={`translate(${x} ${y}) rotate(${r}) scale(${s})`}><g className={cl}>
+      <path d="M0 0h70v86l-7-6-7 6-7-6-7 6-7-6-7 6-7-6-7 6-7-6-7 6z" fill="none" stroke={c} strokeWidth="3" strokeLinejoin="round" />
+      <path d="M12 16h30M12 28h46M12 40h38M12 52h46" stroke={c} strokeWidth="3" strokeLinecap="round" />
+      <text x="58" y="70" fill={c} fontSize="16" fontWeight="800" textAnchor="end" fontFamily="inherit">Q</text>
+    </g></g>
+  );
+}
+function Moneda({ x, y, r = 22, c, cl = 'wr-f2' }: { x: number; y: number; r?: number; c: string; cl?: string }) {
+  return <g className={cl}><circle cx={x} cy={y} r={r} fill="none" stroke={c} strokeWidth="3" /><circle cx={x} cy={y} r={r * .72} fill="none" stroke={c} strokeWidth="1.5" strokeDasharray="3 4" /><text x={x} y={y + r * .38} fill={c} fontSize={r * 1.05} fontWeight="800" textAnchor="middle" fontFamily="inherit">Q</text></g>;
+}
+const Chispa = ({ x, y, k = 1, c }: { x: number; y: number; k?: number; c: string }) => <path className="wr-gira" style={{ transformOrigin: `${x}px ${y}px` }} d={`M${x} ${y - 14 * k}L${x + 4 * k} ${y - 4 * k}L${x + 14 * k} ${y}L${x + 4 * k} ${y + 4 * k}L${x} ${y + 14 * k}L${x - 4 * k} ${y + 4 * k}L${x - 14 * k} ${y}L${x - 4 * k} ${y - 4 * k}z`} fill={c} />;
+
+function Deco({ tipo, clara }: { tipo: TipoDeco; clara: boolean }) {
+  const c = clara ? 'rgba(29,26,16,.16)' : 'rgba(255,248,234,.16)';
+  const f = clara ? 'rgba(29,26,16,.07)' : 'rgba(255,248,234,.07)';
+  const a = clara ? 'rgba(29,26,16,.28)' : 'rgba(255,248,234,.30)';
+  // en pantallas anchas el dibujo va a los dos lados (en el centro está el texto)
+  const esq = (hijos: ReactNode) => <>{['wr-deco', 'wr-deco wr-deco-der'].map(k => <svg key={k} className={k} viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">{hijos}</svg>)}</>;
+  switch (tipo) {
+    case 'intro': return esq(<>
+      <circle className="wr-late" cx="360" cy="90" r="150" fill={f} /><circle cx="30" cy="740" r="120" fill={f} />
+      <circle cx="360" cy="90" r="95" fill="none" stroke={c} strokeWidth="3" strokeDasharray="10 12" className="wr-gira-lento" style={{ transformOrigin: '360px 90px' }} />
+      <Factura x={300} y={600} r={14} c={c} /><Factura x={40} y={150} r={-12} s={.8} c={c} cl="wr-f2" />
+      <Chispa x={90} y={420} c={a} /><Chispa x={330} y={330} k={.7} c={a} /><Chispa x={210} y={720} k={.6} c={a} />
+    </>);
+    case 'vacio': return esq(<><Factura x={160} y={560} r={-8} s={1.3} c={c} /><circle cx="340" cy="130" r="90" fill={f} /></>);
+    case 'facturado': return esq(<>
+      <rect x="-40" y="40" width="200" height="200" rx="100" fill={f} /><rect x="250" y="560" width="220" height="220" rx="40" fill={f} transform="rotate(18 360 670)" />
+      <Factura x={290} y={70} r={12} c={c} /><Factura x={20} y={600} r={-16} s={1.1} c={c} cl="wr-f2" /><Factura x={310} y={430} r={-6} s={.7} c={c} cl="wr-f3" />
+      <path d="M0 330 Q100 290 200 330 T400 330" fill="none" stroke={c} strokeWidth="3" strokeLinecap="round" className="wr-onda" />
+      <Chispa x={140} y={120} k={.8} c={a} /><Chispa x={240} y={740} k={.7} c={a} />
+    </>);
+    case 'facturas': return esq(<>
+      {[0, 1, 2, 3, 4].map(i => <Factura key={i} x={250 + i * 6} y={70 + i * 14} r={8 - i * 5} s={.95} c={c} cl={i % 2 ? 'wr-f2' : 'wr-f1'} />)}
+      {[0, 1, 2].map(i => <Factura key={`b${i}`} x={10 + i * 8} y={610 - i * 12} r={-10 + i * 7} s={.8} c={c} cl={i % 2 ? 'wr-f3' : 'wr-f2'} />)}
+      <g fill={a}>{Array.from({ length: 24 }, (_, i) => <circle key={i} cx={250 + (i % 6) * 22} cy={560 + Math.floor(i / 6) * 22} r="3" />)}</g>
+    </>);
+    case 'cobro': return esq(<>
+      <Moneda x={330} y={110} r={34} c={c} /><Moneda x={270} y={200} r={20} c={c} cl="wr-f3" /><Moneda x={60} y={640} r={40} c={c} cl="wr-f1" />
+      <Moneda x={150} y={730} r={22} c={c} /><Moneda x={350} y={560} r={26} c={c} cl="wr-f3" />
+      <path d="M40 120 h60 M40 140 h40 M40 160 h70" stroke={c} strokeWidth="3" strokeLinecap="round" />
+      <path d="M250 640 l20 20 l40 -46" fill="none" stroke={a} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+    </>);
+    case 'meses': return esq(<>
+      <g className="wr-barras">{[40, 70, 55, 90, 60, 30, 45, 75, 80, 65, 95, 70].map((h, i) => <rect key={i} x={14 + i * 32} y={800 - h * 1.6} width="20" height={h * 1.6} rx="5" fill={i === 3 ? a : f} stroke={c} strokeWidth="1.5" style={{ animationDelay: `${i * 40}ms` }} />)}</g>
+      <circle cx="350" cy="80" r="60" fill="none" stroke={c} strokeWidth="3" strokeDasharray="6 10" className="wr-gira-lento" style={{ transformOrigin: '350px 80px' }} />
+    </>);
+    case 'remontada': return esq(<>
+      <path d="M-10 700 L80 640 L140 670 L230 520 L290 560 L410 330" fill="none" stroke={a} strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" className="wr-traza" />
+      <path d="M380 320 l34 6 l-10 32" fill="none" stroke={a} strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
+      <g fill={f}>{Array.from({ length: 6 }, (_, i) => <rect key={i} x={20 + i * 64} y={760 - i * 40} width="44" height={40 + i * 40} rx="8" />)}</g>
+      <Chispa x={330} y={120} c={a} /><Chispa x={60} y={180} k={.6} c={a} />
+    </>);
+    case 'servicio': return esq(<>
+      {[60, 100, 140, 180].map((r, i) => <circle key={r} cx="340" cy="140" r={r} fill="none" stroke={c} strokeWidth={i === 0 ? 3 : 1.5} strokeDasharray={i % 2 ? '4 8' : undefined} />)}
+      <path d="M340 140 L340 -40 A180 180 0 0 1 515 180 z" fill={f} className="wr-gira-lento" style={{ transformOrigin: '340px 140px' }} />
+      <path d="M50 610 l24 -42 l24 42 z M120 660 h46 v46 h-46 z" fill="none" stroke={c} strokeWidth="3" strokeLinejoin="round" />
+      <circle cx="70" cy="720" r="22" fill="none" stroke={c} strokeWidth="3" />
+    </>);
+    case 'cliente': return esq(<>
+      <g className="wr-gira-lento" style={{ transformOrigin: '320px 150px' }}>{Array.from({ length: 16 }, (_, i) => { const t = (i / 16) * Math.PI * 2; return <line key={i} x1={320 + Math.cos(t) * 70} y1={150 + Math.sin(t) * 70} x2={320 + Math.cos(t) * (i % 2 ? 120 : 150)} y2={150 + Math.sin(t) * (i % 2 ? 120 : 150)} stroke={c} strokeWidth="3" strokeLinecap="round" />; })}</g>
+      <path d="M290 165 l-8 -40 l22 18 l16 -28 l16 28 l22 -18 l-8 40 z" fill={a} />
+      <text x="40" y="760" fill={f} fontSize="190" fontWeight="900" fontFamily="inherit">#1</text>
+    </>);
+    case 'top': return esq(<>
+      <g fill={f} stroke={c} strokeWidth="2"><rect x="262" y="740" width="40" height="70" rx="6" /><rect x="306" y="712" width="40" height="98" rx="6" /><rect x="350" y="756" width="40" height="54" rx="6" /></g>
+      <text x="326" y="702" fill={a} fontSize="22" fontWeight="800" textAnchor="middle" fontFamily="inherit">1</text>
+      <Factura x={10} y={660} r={-14} s={.8} c={c} /><Moneda x={150} y={740} r={24} c={c} />
+    </>);
+    case 'personas': return esq(<>
+      <g fill={c}>{Array.from({ length: 60 }, (_, i) => { const x = 20 + (i % 10) * 40, y = 560 + Math.floor(i / 10) * 40; return <g key={i} className={i % 7 === 0 ? 'wr-late' : undefined}><circle cx={x} cy={y} r="7" /><path d={`M${x - 11} ${y + 22} a11 11 0 0 1 22 0 z`} /></g>; })}</g>
+      <circle cx="330" cy="110" r="110" fill={f} /><Chispa x={300} y={100} c={a} />
+    </>);
+    case 'cierre': return esq(<>
+      {Array.from({ length: 34 }, (_, i) => { const x = (i * 97) % 400, y = (i * 53) % 800, r = (i * 37) % 180; const col = [a, c, 'rgba(232,185,35,.55)', 'rgba(228,87,46,.45)'][i % 4]; return i % 3 === 0 ? <circle key={i} className="wr-confeti" style={{ animationDelay: `${(i % 9) * 300}ms` }} cx={x} cy={y} r="5" fill={col} /> : <rect key={i} className="wr-confeti" style={{ animationDelay: `${(i % 9) * 300}ms` }} x={x} y={y} width="12" height="5" rx="2" fill={col} transform={`rotate(${r} ${x} ${y})`} />; })}
+      <Factura x={300} y={620} r={12} c={c} />
+    </>);
+  }
 }
 
 /* ── Música original, generada en el navegador: house / techno a 128 BPM (misma pieza que el Wrapped 2026 hecho a mano) ──
@@ -248,23 +350,34 @@ export function WrappedPlayer({ datos, cierre, onCerrar }: { datos: WrappedDatos
   // música
   const audio = useRef<{ ac: AudioContext | null; lazo: ReturnType<typeof setInterval> | null; compas: ((t0: number) => number) | null }>({ ac: null, lazo: null, compas: null });
   const [musica, setMusica] = useState<'apagada' | 'sonando' | 'sin_audio'>('apagada');
-  const alternarMusica = () => {
+  const apagadaAMano = useRef(false);
+  const encender = () => {
     try {
       const a = audio.current;
+      // iPhone: sin esto Web Audio obedece al interruptor de silencio y no suena nada
+      try { const nav = navigator as Navigator & { audioSession?: { type: string } }; if (nav.audioSession) nav.audioSession.type = 'playback'; } catch { /* navegador sin audioSession */ }
       if (!a.ac) { const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext; a.ac = new Ctor(); a.compas = crearMotor(a.ac)(); }
-      const ac = a.ac;
-      if (musica === 'sonando') { if (a.lazo) clearInterval(a.lazo); a.lazo = null; void ac.suspend(); setMusica('apagada'); return; }
-      void ac.resume();
-      const compas = a.compas!; let t = ac.currentTime + .1; t += compas(t);
-      a.lazo = setInterval(() => { if (t - ac.currentTime < 4) t += compas(t); }, 1000);
+      const ac = a.ac, compas = a.compas!;
+      void ac.resume().then(() => {
+        if (a.lazo) return;
+        let t = ac.currentTime + .1; t += compas(t);
+        a.lazo = setInterval(() => { if (t - ac.currentTime < 4) t += compas(t); }, 1000);
+      }).catch(() => setMusica('sin_audio'));
       setMusica('sonando');
     } catch { setMusica('sin_audio'); }
   };
+  const alternarMusica = () => {
+    const a = audio.current;
+    if (musica === 'sonando') { apagadaAMano.current = true; if (a.lazo) clearInterval(a.lazo); a.lazo = null; void a.ac?.suspend(); setMusica('apagada'); return; }
+    apagadaAMano.current = false; encender();
+  };
+  // la música arranca sola con el primer toque (los navegadores no dejan sonar nada antes de que la persona toque)
+  const primerToque = (ev: React.PointerEvent) => { if ((ev.target as HTMLElement).closest?.('.wr-btn')) return; if (musica === 'apagada' && !apagadaAMano.current && !audio.current.lazo) encender(); };
   useEffect(() => () => { const a = audio.current; if (a.lazo) clearInterval(a.lazo); void a.ac?.close().catch(() => undefined); }, []);
 
   const actual = pantallas[cur];
   return (
-    <div className={`wr-root ${archivo.className}${actual.clara ? ' wr-light' : ''}`} role="region" aria-roledescription="historias" aria-label={`Wrapped ${datos.anio}`}>
+    <div onPointerDownCapture={primerToque} className={`wr-root ${archivo.className}${actual.clara ? ' wr-light' : ''}`} role="region" aria-roledescription="historias" aria-label={`Wrapped ${datos.anio}`}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div className="wr-bars" aria-hidden="true">{pantallas.map((_, i) => <i key={`${i}-${i === cur ? cur : ''}`} className={i < cur ? 'wr-ya' : i === cur ? 'wr-va' : ''}><b /></i>)}</div>
       <div className="wr-ui">
@@ -274,7 +387,7 @@ export function WrappedPlayer({ datos, cierre, onCerrar }: { datos: WrappedDatos
       <button type="button" className="wr-tap" style={{ left: 0, width: '35%' }} aria-label="Anterior" tabIndex={-1} onClick={() => ir(cur - 1)} />
       <button type="button" className="wr-tap" style={{ right: 0, width: '65%' }} aria-label="Siguiente" tabIndex={-1} onClick={() => ir(cur + 1)} />
       <section key={cur} className="wr-s" style={{ background: actual.fondo, color: actual.clara ? '#1d1a10' : '#fff8ea' }} aria-live="polite">
-        <div className="wr-w">{actual.contenido}</div>
+        {actual.deco && <Deco tipo={actual.deco} clara={!!actual.clara} />}<div className="wr-w">{actual.contenido}</div>
       </section>
       <div className="wr-ctl">
         <button type="button" className="wr-btn" aria-label="Anterior" onClick={() => ir(cur - 1)} disabled={cur === 0}>‹</button>
